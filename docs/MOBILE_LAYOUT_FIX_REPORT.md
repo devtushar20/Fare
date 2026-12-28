@@ -1,7 +1,9 @@
 # FARE — Mobile Screen Space Optimization & Responsive UI Fix Report
 
 **Date:** 2026-12-28  
-**Verified Build:** `web/` (`tsc -b && vite build` -> `dist/assets/index-CVjXpj8E.js` `389.64 kB`, `index-DRVUDfj3.css` `42.71 kB`)
+**Verified Builds:**
+- `web/`: `tsc --noEmit` + `tsc -b && vite build` -> `dist/assets/index-DsMYdH3X.js` (`389.60 kB`), `index-CtFyMjXz.css` (`42.54 kB`) (`8.75s`)
+- `mobile/`: `npm run typecheck` (`tsc --noEmit`, exited `0`)
 
 ---
 
@@ -19,6 +21,8 @@
    - When typing into Destination with the virtual keyboard shrinking the viewport (`390x440`), fixed `BottomNav` overlapped the `Compare Rides` CTA at the bottom of the expanded Search Card, and `.dropdown-scroll` used static `max-height: 230px`.
 6. **Console `404` on `/favicon.ico`:**
    - Missing favicon caused a `404` resource error in headless Chromium on initial load.
+7. **Uneven Bottom Navigation Tab Spacing:**
+   - `BottomNav.tsx` used variable-width flex items inside a narrow pill with `8px` bottom padding, creating asymmetrical spacing between `Home`, `Compare`, `History`, and `Saved` pills and tight bottom breathing room (`media_1798445056018_df782739.jpg`).
 
 ---
 
@@ -27,11 +31,12 @@
 | File | Purpose of Changes |
 |---|---|
 | [index.html](file:///c:/Users/Aakash/Desktop/Fare/web/index.html) | Added `interactive-widget=resizes-content` + `viewport-fit=cover` and inline FARE SVG favicon (fixes `404`). |
-| [index.css](file:///c:/Users/Aakash/Desktop/Fare/web/src/index.css) | Added `100vh` fallback + `100dvh` full-viewport rules, `overscroll-behavior: none`, `touch-action: manipulation`, tighter mobile `.safe-top`/`.safe-bottom`, `clamp(96px, calc(100dvh - 205px), 220px)` `.dropdown-scroll`, and `@media (max-height: 480px) and (orientation: landscape)` compact rules. |
-| [App.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/App.tsx) | Switched root container to `h-[100dvh]`, added `ResizeObserver` + `visualViewport` listener measuring rendered `.fare-search-card` and `nav .glass-light` bounds into `safePadding`, hid mobile `BottomNav` while `activeField !== null` (keyboard/search focus), and aligned bottom sheets cleanly (`bottom-[66px] sm:bottom-[80px]`). |
+| [index.css](file:///c:/Users/Aakash/Desktop/Fare/web/src/index.css) | Added `100vh` fallback + `100dvh` full-viewport rules, `overscroll-behavior: none`, `touch-action: manipulation`, `.safe-top` / `.safe-bottom` (`max(12px, env(safe-area-inset-bottom))`), `clamp(96px, calc(100dvh - 205px), 220px)` `.dropdown-scroll`, and `@media (max-height: 480px) and (orientation: landscape)` compact rules. |
+| [App.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/App.tsx) | Switched root container to `h-[100dvh]`, added `ResizeObserver` + `visualViewport` listener measuring rendered `.fare-search-card` and `nav .glass-light` bounds into `safePadding`, hid mobile `BottomNav` while `activeField !== null` (keyboard/search focus), and positioned bottom sheets at `bottom-[82px] sm:bottom-[84px]` so sheets never overlap `BottomNav`. |
 | [FareMap.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/components/FareMap.tsx) | Added `ResizeObserver` + `visualViewport` calling `map.invalidateSize({ animate: false })`, positioned right map controls dynamically in the exact unobstructed vertical middle band (`controlsTopPx`), added dynamic `computeFitPadding()` + `centerSinglePointInVisibleArea()` optical centering, and aligned status chips above `BottomNav`. |
 | [SearchHeader.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/components/SearchHeader.tsx) | Compact mobile spacing (`p-2.5 sm:p-4`, `py-2 sm:py-2.5` inputs, `py-2.5 sm:py-3` CTA, `sm:max-w-[360px] md:max-w-[420px]`), reducing mobile header height from `227px` to `195px` while preserving every control and desktop proportions. |
-| [BottomNav.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/components/BottomNav.tsx) | Added `hideOnMobile` during active search input (`hidden sm:block`), tightened mobile pill padding (`px-2.5 min-[360px]:px-3.5 sm:px-4`) and compact vertical spacing (`py-1 sm:py-1.5`). |
+| [BottomNav.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/components/BottomNav.tsx) | Switched inner pill container to a symmetrical 4-column CSS grid (`p-1.5 shadow-nav grid grid-cols-4 gap-1 w-full max-w-[304px] sm:max-w-[336px]`), uniform `py-2 px-1` tab cells, and `hideOnMobile` during active search input (`hidden sm:block`). |
+| [App.tsx (Mobile)](file:///c:/Users/Aakash/Desktop/Fare/mobile/App.tsx) | Updated Expo `styles.navPill` (`width: '100%', maxWidth: 320`) and `styles.navItem` (`flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, borderRadius: 99, gap: 3`) for equal-width symmetrical tab spacing across Android and iOS. |
 | [CompareSheet.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/components/CompareSheet.tsx), [HistorySheet.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/components/HistorySheet.tsx), [SavedSheet.tsx](file:///c:/Users/Aakash/Desktop/Fare/web/src/components/SavedSheet.tsx) | Switched heights/max-heights from `vh` to `dvh` (`calc(100dvh - 108px)`) and condensed route subtitle (`OSRM road`) to stay single-line on mobile. |
 
 ---
@@ -52,22 +57,23 @@
 
 ## 4. Multi-Viewport Test Results (Playwright Headless Chrome)
 
-All 10 viewports recorded **0 console errors**, **0 uncaught page errors**, **`horizontalOverflow: false`**, **`controlsOverlapHeader: false`**, **`controlsOverlapNav: false`**, and **`pickupHiddenByHeader: false`**:
+All 10 viewports recorded **0 console errors**, **0 uncaught page errors**, **`horizontalOverflow: false`**, **`controlsOverlapHeader: false`**, **`controlsOverlapNav: false`**, **`pickupHiddenByHeader: false`**, and **`overlapsBottomNav: false`** (`CompareSheet` verified across mobile, tablet, and desktop):
 
-| Viewport / Scenario | Header (`px`) | Bottom Nav (`top..bottom`) | Map Controls (`top..bottom`) | Pickup Marker (`y`) | Dropdown Clipped | Result |
+| Viewport / Scenario | Header (`px`) | Bottom Nav (`top..bottom`) | Map Controls (`top..bottom`) | Pickup Marker (`y`) | Compare Sheet (`overlapsBottomNav`) | Result |
 |---|---|---|---|---|---|---|
-| `320x568` (Small Mobile) | `8..203` (`h=195`) | `510..560` (`h=51`) | `270..420` (`h=150`) | `321..363` (visible) | `false` (`220px`) | **PASS** |
-| `360x640` (Addr Bar Expanded) | `8..203` (`h=195`) | `582..632` (`h=51`) | `306..456` (`h=150`) | `357..399` (visible) | — | **PASS** |
-| `360x740` (Addr Bar Collapsed) | `8..203` (`h=195`) | `682..732` (`h=51`) | `356..506` (`h=150`) | `407..449` (visible) | `false` (`220px`) | **PASS** |
-| `375x667` (iPhone SE/8) | `8..203` (`h=195`) | `609..659` (`h=51`) | `319..469` (`h=150`) | `370..412` (visible) | — | **PASS** |
-| `390x844` (iPhone 14/15) | `8..203` (`h=195`) | `786..836` (`h=51`) | `408..558` (`h=150`) | `459..501` (visible) | `false` (`220px`) | **PASS** |
-| `430x932` (Large Mobile) | `8..203` (`h=195`) | `874..924` (`h=51`) | `452..602` (`h=150`) | `503..545` (visible) | — | **PASS** |
-| `768x1024` (Tablet) | `12..243` (`h=231`) | `952..1012` (`h=60`) | `394..564` (`h=170`) | `442..484` (visible) | `false` (`220px`) | **PASS** |
-| `1280x800` (Desktop) | `12..243` (`h=231`) | `728..788` (`h=60`) | `282..452` (`h=170`) | `330..372` (visible) | `false` (`220px`) | **PASS** |
-| `667x375` (Mobile Landscape) | `12..189` (`h=177`) | `303..363` (`h=60`) | `86..224` (`h=138`) | `118..160` (visible) | — | **PASS** |
-| `390x440` (Keyboard Open + Search) | `8..203` (`h=195`) | Auto-hidden during focus | `222..356` (`h=134`) | `257..299` (visible) | `false` (`220px`) | **PASS** |
+| `320x568` (Small Mobile) | `8..203` (`h=195`) | `495..556` (`h=61`) | `263..413` (`h=150`) | `315..357` (visible) | `145..486` (`false`) | **PASS** |
+| `360x640` (Addr Bar Expanded) | `8..203` (`h=195`) | `567..628` (`h=61`) | `299..449` (`h=150`) | `351..393` (visible) | — | **PASS** |
+| `360x740` (Addr Bar Collapsed) | `8..203` (`h=195`) | `667..728` (`h=61`) | `349..499` (`h=150`) | `401..443` (visible) | `214..658` (`false`) | **PASS** |
+| `375x667` (iPhone SE/8) | `8..203` (`h=195`) | `594..655` (`h=61`) | `313..463` (`h=150`) | `364..406` (visible) | — | **PASS** |
+| `390x844` (iPhone 14/15) | `8..203` (`h=195`) | `771..832` (`h=61`) | `401..551` (`h=150`) | `453..495` (visible) | `256..762` (`false`) | **PASS** |
+| `430x932` (Large Mobile) | `8..203` (`h=195`) | `859..920` (`h=61`) | `445..595` (`h=150`) | `497..539` (visible) | — | **PASS** |
+| `768x1024` (Tablet) | `12..243` (`h=231`) | `950..1012` (`h=62`) | `393..563` (`h=170`) | `441..483` (visible) | `326..940` (`false`) | **PASS** |
+| `1280x800` (Desktop) | `12..243` (`h=231`) | `726..788` (`h=62`) | `281..451` (`h=170`) | `329..371` (visible) | `236..716` (`false`) | **PASS** |
+| `667x375` (Mobile Landscape) | `12..189` (`h=177`) | `301..363` (`h=62`) | `85..223` (`h=138`) | `117..159` (visible) | — | **PASS** |
+| `390x440` (Keyboard Open + Search) | `8..203` (`h=195`) | Auto-hidden during focus | `215..349` (`h=134`) | `251..293` (visible) | — | **PASS** |
 
-- **TypeScript + Vite Production Build:** `npm run build` (`tsc -b && vite build`) exited with `0` (`5.98s`).
+- **TypeScript + Vite Production Build (`web/`):** `npm run typecheck` + `npm run build` (`tsc -b && vite build`) exited with `0` (`8.75s`).
+- **TypeScript Check (`mobile/`):** `npm run typecheck` (`tsc --noEmit`) exited with `0`.
 
 ---
 

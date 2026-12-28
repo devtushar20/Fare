@@ -442,6 +442,8 @@ const styles = StyleSheet.create({
   navWrapper: { alignItems: 'center' },
   navPill: {
     flexDirection: 'row',
+    width: '100%',
+    maxWidth: 320,
     backgroundColor: 'rgba(255,255,255,0.95)',
     borderRadius: 99,
     padding: 6,
@@ -451,7 +453,7 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 8,
   },
-  navItem: { alignItems: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 99, gap: 2 },
+  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, borderRadius: 99, gap: 3 },
   navItemActive: { backgroundColor: '#171717' },
   navLabel: { fontSize: 10, fontWeight: '600', color: '#737373' },
   navLabelActive: { color: '#FFFFFF', fontWeight: '700' },

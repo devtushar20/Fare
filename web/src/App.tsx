@@ -785,7 +785,7 @@ export function App() {
       />
 
       {/* Bottom Sheets */}
-      <main className="fixed z-30 bottom-[66px] sm:bottom-[80px] inset-x-2.5 sm:inset-x-auto sm:left-5 sm:w-[360px] md:w-[420px] pointer-events-none">
+      <main className="fixed z-30 bottom-[82px] sm:bottom-[84px] inset-x-2.5 sm:inset-x-auto sm:left-5 sm:w-[360px] md:w-[420px] pointer-events-none">
         {activeTab === 'compare' && (
           <CompareSheet
             comparison={comparison}
