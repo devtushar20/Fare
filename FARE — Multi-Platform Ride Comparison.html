@@ -1,0 +1,1710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>FARE — Multi-Platform Ride Comparison</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              DEFAULT: '#16A34A',
+              dark: '#15803D',
+              soft: '#DCFCE7',
+            },
+            ink: '#171717',
+            muted: '#737373',
+            subtle: '#F5F6F5',
+            line: '#E5E7EB',
+          },
+          boxShadow: {
+            card: '0 16px 40px -12px rgba(0, 0, 0, 0.22), 0 4px 14px -4px rgba(0, 0, 0, 0.08)',
+            dropdown: '0 12px 28px -6px rgba(0, 0, 0, 0.16), 0 2px 8px -2px rgba(0, 0, 0, 0.06)',
+            float: '0 8px 24px -6px rgba(0, 0, 0, 0.2)',
+            nav: '0 12px 32px -8px rgba(0, 0, 0, 0.26)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b131e;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #171717;
+    }
+
+    #map {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: #0f172a;
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    .glass-light {
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.85);
+    }
+
+    .glass-dark {
+      background: rgba(17, 24, 39, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .leaflet-marker-icon {
+      background: transparent !important;
+      border: none !important;
+    }
+
+    .leaflet-control-attribution {
+      background: rgba(15, 23, 42, 0.52) !important;
+      color: rgba(255, 255, 255, 0.72) !important;
+      font-size: 9px !important;
+      border-radius: 6px 0 0 0 !important;
+      padding: 2px 6px !important;
+      backdrop-filter: blur(6px);
+    }
+    .leaflet-control-attribution a { color: rgba(255, 255, 255, 0.9) !important; }
+
+    .safe-top { padding-top: max(12px, env(safe-area-inset-top)); }
+    .safe-bottom { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+    .press:active { transform: scale(0.97); }
+
+    @keyframes pickupPulse {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.7); }
+      70% { transform: scale(1); box-shadow: 0 0 0 11px rgba(22, 163, 74, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); }
+    }
+    .pickup-pulse { animation: pickupPulse 2s ease-in-out infinite; }
+
+    @keyframes gpsBluePulse {
+      0% { transform: scale(0.94); opacity: 0.75; }
+      50% { transform: scale(1.06); opacity: 0.35; }
+      100% { transform: scale(0.94); opacity: 0.75; }
+    }
+
+    @keyframes toastIn {
+      0% { opacity: 0; transform: translate(-50%, -10px) scale(0.96); }
+      100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    }
+    .toast-anim { animation: toastIn 0.22s ease-out forwards; }
+
+    .dropdown-scroll {
+      max-height: 220px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .drag-pin { cursor: grab; }
+    .drag-pin:active { cursor: grabbing; }
+  </style>
+</head>
+<body class="antialiased selection:bg-brand-soft selection:text-brand-dark">
+
+  <!-- Full-Screen Interactive Satellite Map -->
+  <div id="map"></div>
+
+  <!-- Map Loader -->
+  <div id="map-loader" class="fixed inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center transition-opacity duration-500">
+    <div class="w-11 h-11 rounded-2xl bg-brand/20 border border-brand/40 flex items-center justify-center mb-3">
+      <i data-lucide="navigation" class="w-5 h-5 text-brand"></i>
+    </div>
+    <p class="text-white font-bold text-base tracking-tight">FARE</p>
+    <p class="text-slate-400 text-xs mt-1">Loading satellite map…</p>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="hidden fixed bottom-24 left-1/2 -translate-x-1/2 z-[120] glass-dark text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-float flex items-center gap-2 toast-anim max-w-[92vw]">
+    <span class="w-2 h-2 rounded-full bg-brand shrink-0"></span>
+    <span id="toast-text" class="truncate">Updated</span>
+  </div>
+
+  <!-- Top One-Page Pickup & Destination Search Panel -->
+  <header id="search-panel-wrapper" class="fixed top-0 inset-x-0 z-30 safe-top px-3 sm:px-5 pointer-events-none">
+    <div class="max-w-lg sm:max-w-[420px] sm:mx-0 mx-auto pointer-events-auto">
+      <div class="bg-white rounded-[24px] shadow-card border border-line/80 p-3.5 sm:p-4">
+        <!-- Brand + Route Summary Badge -->
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <div class="w-7 h-7 rounded-full bg-brand flex items-center justify-center shadow-sm">
+              <span class="font-extrabold text-[13px] text-white leading-none">F</span>
+            </div>
+            <span class="font-extrabold text-[15px] tracking-tight text-ink">FARE</span>
+            <span class="text-[10.5px] font-medium text-muted hidden sm:inline">· Mumbai</span>
+          </div>
+          <div id="route-summary-badge" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-full bg-subtle border border-line text-[11px] font-semibold text-ink">
+            <i data-lucide="route" class="w-3 h-3 text-brand"></i>
+            <span id="route-badge-text">0 km · 0m</span>
+          </div>
+        </div>
+
+        <!-- Stacked One-Page Inputs with Inline Dropdowns & Swap -->
+        <div class="relative">
+          <!-- PICKUP INPUT -->
+          <div class="relative">
+            <div class="flex items-center gap-2 rounded-2xl bg-subtle border border-transparent focus-within:bg-white focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15 px-3 py-2.5 transition">
+              <span class="w-2.5 h-2.5 rounded-full bg-brand ring-4 ring-brand-soft shrink-0"></span>
+              <i data-lucide="search" class="w-4 h-4 text-muted shrink-0"></i>
+              <input
+                id="pickup-input"
+                type="text"
+                autocomplete="off"
+                placeholder="Pickup location"
+                value="Powai, Hiranandani Gardens, Mumbai"
+                onfocus="handleInputFocus('pickup')"
+                oninput="handleSearchInput('pickup', this.value)"
+                class="w-full bg-transparent text-[13.5px] font-medium text-ink placeholder:text-muted outline-none min-w-0 pr-1"
+              />
+              <button
+                id="pickup-clear-btn"
+                type="button"
+                onclick="clearField('pickup')"
+                title="Clear pickup"
+                class="w-6 h-6 rounded-full hover:bg-gray-200 text-muted flex items-center justify-center shrink-0 transition"
+              >
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+              <button
+                id="pickup-gps-btn"
+                type="button"
+                onclick="detectGPSLocation(false)"
+                title="Detect precise GPS location"
+                class="w-7 h-7 rounded-full bg-white border border-line hover:border-brand text-brand flex items-center justify-center shrink-0 transition press"
+              >
+                <i id="pickup-gps-icon" data-lucide="crosshair" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            <!-- Inline Autocomplete Dropdown BELOW Pickup -->
+            <div
+              id="pickup-dropdown"
+              class="hidden mt-1.5 mb-2 rounded-2xl bg-white border border-line shadow-dropdown dropdown-scroll divide-y divide-line/60"
+            ></div>
+          </div>
+
+          <!-- SWAP BUTTON -->
+          <div class="relative h-2 flex items-center justify-end pr-11 z-10">
+            <button
+              type="button"
+              onclick="swapLocations()"
+              title="Swap pickup and destination"
+              class="w-7 h-7 rounded-full bg-white border border-line shadow-sm hover:bg-subtle text-ink flex items-center justify-center transition press"
+            >
+              <i data-lucide="arrow-up-down" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+
+          <!-- DESTINATION INPUT -->
+          <div class="relative">
+            <div class="flex items-center gap-2 rounded-2xl bg-subtle border border-transparent focus-within:bg-white focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15 px-3 py-2.5 transition">
+              <span class="w-2.5 h-2.5 rounded-[3px] bg-ink ring-4 ring-gray-200 shrink-0"></span>
+              <i data-lucide="search" class="w-4 h-4 text-muted shrink-0"></i>
+              <input
+                id="dest-input"
+                type="text"
+                autocomplete="off"
+                placeholder="Where are you going?"
+                onfocus="handleInputFocus('dest')"
+                oninput="handleSearchInput('dest', this.value)"
+                class="w-full bg-transparent text-[13.5px] font-medium text-ink placeholder:text-muted outline-none min-w-0 pr-1"
+              />
+              <button
+                id="dest-clear-btn"
+                type="button"
+                onclick="clearField('dest')"
+                title="Clear destination"
+                class="hidden w-6 h-6 rounded-full hover:bg-gray-200 text-muted flex items-center justify-center shrink-0 transition"
+              >
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            <!-- Inline Autocomplete Dropdown BELOW Destination -->
+            <div
+              id="dest-dropdown"
+              class="hidden mt-1.5 rounded-2xl bg-white border border-line shadow-dropdown dropdown-scroll divide-y divide-line/60"
+            ></div>
+          </div>
+        </div>
+
+        <!-- Inline GPS Status Banner -->
+        <div id="gps-status-banner" class="hidden mt-2.5 px-3 py-2 rounded-xl border text-[11px] font-medium flex items-center justify-between gap-2 transition">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span id="gps-status-dot" class="w-2 h-2 rounded-full bg-brand shrink-0"></span>
+            <span id="gps-status-text" class="truncate">Detecting your precise location...</span>
+            <span id="gps-accuracy-badge" class="hidden shrink-0 px-1.5 py-0.5 rounded-full bg-white/80 border border-current/20 text-[9.5px] font-bold">±14m</span>
+          </div>
+          <button
+            id="gps-manual-btn"
+            type="button"
+            onclick="focusPickupManually()"
+            class="hidden shrink-0 font-bold underline whitespace-nowrap"
+          >Enter manually</button>
+        </div>
+
+        <!-- Primary CTA -->
+        <button
+          id="compare-rides-btn"
+          type="button"
+          disabled
+          onclick="openCompareResults()"
+          class="w-full mt-3 py-3 rounded-2xl bg-gray-200 text-gray-500 font-bold text-[13.5px] transition flex items-center justify-center gap-2 cursor-not-allowed"
+        >
+          <span>Compare Rides</span>
+          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Right Floating Map Controls -->
+  <div class="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-2 pointer-events-auto">
+    <button onclick="recenterRoute()" title="Fit Route" class="w-10 h-10 rounded-full glass-light text-ink flex items-center justify-center shadow-float hover:bg-white transition press">
+      <i data-lucide="maximize-2" class="w-4 h-4"></i>
+    </button>
+    <div class="rounded-full glass-light text-ink flex flex-col shadow-float overflow-hidden">
+      <button onclick="map && map.zoomIn()" title="Zoom In" class="w-10 h-9 flex items-center justify-center hover:bg-subtle transition press border-b border-line">
+        <i data-lucide="plus" class="w-4 h-4"></i>
+      </button>
+      <button onclick="map && map.zoomOut()" title="Zoom Out" class="w-10 h-9 flex items-center justify-center hover:bg-subtle transition press">
+        <i data-lucide="minus" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <button onclick="toggleMapLayer()" title="Toggle Satellite / Street Map" class="w-10 h-10 rounded-full glass-light text-ink flex items-center justify-center shadow-float hover:bg-white transition press">
+      <i data-lucide="layers" class="w-[18px] h-[18px]"></i>
+    </button>
+  </div>
+
+  <!-- Bottom Sheets: Compare / History / Saved -->
+  <main class="fixed z-30 bottom-[74px] sm:bottom-[82px] inset-x-3 sm:inset-x-auto sm:left-5 sm:w-[420px] pointer-events-none">
+
+    <!-- TAB: COMPARE -->
+    <section
+      id="view-compare"
+      class="hidden bg-white rounded-[26px] shadow-card border border-line/80 flex flex-col transition-all duration-300 pointer-events-auto overflow-hidden"
+      style="height: 60vh; max-height: calc(100vh - 150px);"
+    >
+      <button onclick="cycleSheetHeight()" title="Adjust sheet height" class="w-full pt-2.5 pb-1 flex flex-col items-center justify-center shrink-0 hover:bg-subtle/60 transition">
+        <span class="w-10 h-1.5 rounded-full bg-gray-300"></span>
+      </button>
+
+      <div class="px-4 pb-3 border-b border-line shrink-0">
+        <div class="flex items-start justify-between gap-2 mb-2.5">
+          <div class="min-w-0">
+            <p id="compare-route-summary" class="text-[13px] font-bold text-ink truncate">Powai → Destination</p>
+            <p id="compare-route-meta" class="text-[11px] text-muted mt-0.5">Select a route to compare</p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="cycleSheetHeight()" id="sheet-size-label" class="px-2.5 py-1 rounded-full bg-subtle text-[10.5px] font-bold text-ink hover:bg-gray-200 transition">Half</button>
+            <button onclick="editFromCompare()" class="px-2.5 py-1 rounded-full bg-ink text-white text-[10.5px] font-bold hover:bg-black/80 transition press">Edit</button>
+          </div>
+        </div>
+
+        <!-- Category Filter Pills -->
+        <div id="category-pills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2"></div>
+
+        <!-- Sort Controls + Test Partial Outage Toggle -->
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <button onclick="setSort('cheapest')" data-sort="cheapest" class="sort-btn px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-ink text-white transition press shrink-0">Lowest price</button>
+            <button onclick="setSort('pickup')" data-sort="pickup" class="sort-btn px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-subtle text-muted hover:text-ink transition press shrink-0">Fastest pickup</button>
+            <button onclick="setSort('duration')" data-sort="duration" class="sort-btn px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-subtle text-muted hover:text-ink transition press shrink-0">Shortest</button>
+            <button onclick="setSort('provider')" data-sort="provider" class="sort-btn px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-subtle text-muted hover:text-ink transition press shrink-0">Provider</button>
+          </div>
+          <button
+            id="outage-btn"
+            onclick="togglePartialOutage()"
+            title="Test Partial Outage"
+            class="px-2 py-1 rounded-full bg-subtle border border-line text-[9.5px] font-bold text-muted hover:text-ink shrink-0 transition"
+          >Test Outage</button>
+        </div>
+      </div>
+
+      <!-- Partial Outage Banner -->
+      <div id="outage-banner" class="hidden mx-3.5 mt-2.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium flex items-center justify-between gap-2 shrink-0">
+        <span class="flex items-center gap-1.5 min-w-0">
+          <i data-lucide="wifi-off" class="w-3.5 h-3.5 shrink-0"></i>
+          <span class="truncate">inDrive unavailable. Showing other providers.</span>
+        </span>
+        <button onclick="togglePartialOutage(false)" class="font-bold underline shrink-0">Retry</button>
+      </div>
+
+      <div id="compare-scroll-area" class="p-3.5 overflow-y-auto space-y-2.5 flex-1">
+        <div id="best-recommendation-slot"></div>
+        <div id="compare-list" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- TAB: HISTORY -->
+    <section
+      id="view-history"
+      class="hidden bg-white rounded-[26px] shadow-card border border-line/80 flex flex-col max-h-[58vh] overflow-hidden pointer-events-auto"
+    >
+      <div class="px-4 pt-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="font-bold text-[15px] text-ink tracking-tight">Recent Searches</h2>
+          <p class="text-[11px] text-muted">Tap any trip to load on the map</p>
+        </div>
+        <button onclick="clearHistory()" class="text-[11px] font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1 rounded-full transition">Clear</button>
+      </div>
+      <div id="history-list" class="p-3.5 overflow-y-auto space-y-2 flex-1"></div>
+    </section>
+
+    <!-- TAB: SAVED -->
+    <section
+      id="view-saved"
+      class="hidden bg-white rounded-[26px] shadow-card border border-line/80 flex flex-col max-h-[58vh] overflow-hidden pointer-events-auto"
+    >
+      <div class="px-4 pt-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="font-bold text-[15px] text-ink tracking-tight">Saved Routes</h2>
+          <p class="text-[11px] text-muted">Tap to apply as destination</p>
+        </div>
+        <button onclick="saveCurrentAsPlace()" class="text-[11px] font-bold text-brand-dark bg-brand-soft px-2.5 py-1 rounded-full hover:bg-emerald-200/70 transition press">
+          + Save Current
+        </button>
+      </div>
+      <div id="saved-list" class="p-3.5 overflow-y-auto space-y-2 flex-1"></div>
+    </section>
+  </main>
+
+  <!-- Minimal Floating Bottom Navigation Bar -->
+  <nav class="fixed bottom-0 inset-x-0 z-40 safe-bottom pointer-events-none">
+    <div class="max-w-md mx-auto px-4 flex justify-center">
+      <div class="pointer-events-auto glass-light rounded-full px-2 py-1.5 shadow-nav flex items-center gap-1">
+        <button onclick="switchTab('home')" data-tab="home" class="nav-btn px-4 py-2 rounded-full flex flex-col items-center gap-0.5 transition press bg-ink text-white">
+          <i data-lucide="map" class="w-[18px] h-[18px]"></i>
+          <span class="text-[10px] font-bold leading-none">Home</span>
+        </button>
+        <button onclick="switchTab('compare')" data-tab="compare" class="nav-btn px-4 py-2 rounded-full flex flex-col items-center gap-0.5 transition press text-muted hover:text-ink">
+          <i data-lucide="list-filter" class="w-[18px] h-[18px]"></i>
+          <span class="text-[10px] font-semibold leading-none">Compare</span>
+        </button>
+        <button onclick="switchTab('history')" data-tab="history" class="nav-btn px-4 py-2 rounded-full flex flex-col items-center gap-0.5 transition press text-muted hover:text-ink">
+          <i data-lucide="clock" class="w-[18px] h-[18px]"></i>
+          <span class="text-[10px] font-semibold leading-none">History</span>
+        </button>
+        <button onclick="switchTab('saved')" data-tab="saved" class="nav-btn px-4 py-2 rounded-full flex flex-col items-center gap-0.5 transition press text-muted hover:text-ink">
+          <i data-lucide="bookmark" class="w-[18px] h-[18px]"></i>
+          <span class="text-[10px] font-semibold leading-none">Saved</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Deep-Link Handoff Modal -->
+  <div id="handoff-modal" class="hidden fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-4">
+    <div class="bg-white w-full max-w-sm rounded-[28px] shadow-card p-5 border border-line">
+      <div class="flex items-start justify-between gap-2 mb-4">
+        <div class="flex items-center gap-3">
+          <div id="handoff-logo" class="w-11 h-11 rounded-2xl flex items-center justify-center font-extrabold text-sm shadow-sm">R</div>
+          <div>
+            <h3 id="handoff-title" class="font-extrabold text-base text-ink leading-tight">Continue to Rapido</h3>
+            <p id="handoff-subtitle" class="text-xs text-muted">Auto · Estimate</p>
+          </div>
+        </div>
+        <button onclick="closeHandoffModal()" class="w-8 h-8 rounded-full bg-subtle hover:bg-gray-200 flex items-center justify-center text-muted press">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="p-3.5 rounded-2xl bg-subtle space-y-2 mb-4">
+        <div class="flex items-center gap-2.5 text-xs">
+          <span class="w-2 h-2 rounded-full bg-brand shrink-0"></span>
+          <span id="handoff-pickup" class="font-semibold text-ink truncate">Powai</span>
+        </div>
+        <div class="flex items-center gap-2.5 text-xs">
+          <span class="w-2 h-2 rounded-[2px] bg-ink shrink-0"></span>
+          <span id="handoff-dest" class="font-semibold text-ink truncate">Destination</span>
+        </div>
+        <div class="pt-2 mt-1 border-t border-line flex items-center justify-between gap-2 text-[11px] text-muted">
+          <span>Deep Link</span>
+          <code id="handoff-scheme" class="font-mono font-semibold text-ink bg-white px-2 py-0.5 rounded-lg border border-line truncate max-w-[190px]">rapido://</code>
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        <button onclick="launchDeepLink()" class="w-full py-3 rounded-2xl bg-brand hover:bg-brand-dark text-white font-bold text-sm transition press flex items-center justify-center gap-2">
+          <i data-lucide="external-link" class="w-4 h-4"></i>
+          <span id="handoff-app-label">Open Official App</span>
+        </button>
+        <div class="grid grid-cols-2 gap-2">
+          <a id="handoff-web-link" href="#" target="_blank" rel="noopener noreferrer" class="py-2.5 rounded-2xl bg-subtle hover:bg-gray-200 text-ink font-semibold text-xs transition press flex items-center justify-center gap-1">
+            <span>Web Fallback</span>
+            <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
+          </a>
+          <button onclick="copyBookingDetails()" class="py-2.5 rounded-2xl bg-subtle hover:bg-gray-200 text-ink font-semibold text-xs transition press flex items-center justify-center gap-1">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+            <span>Copy Link</span>
+          </button>
+        </div>
+      </div>
+
+      <p class="text-[10.5px] text-muted text-center mt-3 leading-relaxed">
+        Fare does not complete the booking. You will be redirected to the selected provider's official app or website. Fares shown are illustrative estimates only.
+      </p>
+    </div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script>
+    // Safe icon helper (never throws if CDN is slow)
+    function refreshIcons() {
+      try {
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      } catch {}
+    }
+
+    // Safe storage helpers
+    function safeGetStorage(store, key, fallback) {
+      try {
+        const val = store.getItem(key);
+        return val ? JSON.parse(val) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    function safeSetStorage(store, key, value) {
+      try {
+        store.setItem(key, JSON.stringify(value));
+      } catch {}
+    }
+    function safeRemoveStorage(store, key) {
+      try {
+        store.removeItem(key);
+      } catch {}
+    }
+
+    // =========================================================================
+    // 1. BUILT-IN MUMBAI LANDMARK INDEX (Real Coordinates)
+    // =========================================================================
+    const MUMBAI_PLACES = [
+      { id: 'hiranandani', name: 'Powai, Hiranandani Gardens, Mumbai', area: 'Powai, Mumbai, Maharashtra 400076', lat: 19.1197, lng: 72.9051 },
+      { id: 'powai', name: 'Powai Lake', area: 'Powai, Central Suburbs, Mumbai 400076', lat: 19.1243, lng: 72.9050 },
+      { id: 'chandivali', name: 'Chandivali', area: 'Chandivali Farm Road, Andheri East, Mumbai 400072', lat: 19.1077, lng: 72.8997 },
+      { id: 'sakivihar', name: 'Saki Vihar Road', area: 'Saki Vihar, Powai, Mumbai 400072', lat: 19.1030, lng: 72.8902 },
+      { id: 'iitb', name: 'IIT Bombay Main Gate', area: 'Adi Shankaracharya Marg, Powai, Mumbai 400076', lat: 19.1334, lng: 72.9133 },
+      { id: 'marol', name: 'Marol', area: 'Marol, Andheri East, Mumbai 400059', lat: 19.1190, lng: 72.8832 },
+      { id: 'sakinaka', name: 'Saki Naka Metro', area: 'Andheri-Ghatkopar Link Rd, Mumbai 400072', lat: 19.1035, lng: 72.8878 },
+      { id: 'seepz', name: 'MIDC Seepz', area: 'MIDC Central Road, Andheri East, Mumbai 400096', lat: 19.1268, lng: 72.8768 },
+      { id: 'vikhroliw', name: 'Vikhroli West', area: 'LBS Marg, Vikhroli West, Mumbai 400083', lat: 19.1112, lng: 72.9277 },
+      { id: 'ghatkopar', name: 'Ghatkopar / R City Mall', area: 'LBS Marg, Ghatkopar West, Mumbai 400086', lat: 19.0998, lng: 72.9165 },
+      { id: 't2', name: 'Mumbai Airport Terminal 2', area: 'Sahar, Andheri East, Mumbai 400099', lat: 19.0974, lng: 72.8745 },
+      { id: 't1', name: 'Mumbai Airport Terminal 1', area: 'Santacruz East, Mumbai 400099', lat: 19.0914, lng: 72.8535 },
+      { id: 'andherie', name: 'Andheri Station (East)', area: 'Andheri East, Mumbai 400069', lat: 19.1197, lng: 72.8464 },
+      { id: 'andheriw', name: 'Andheri West / Lokhandwala', area: 'Lokhandwala Complex, Andheri West, Mumbai 400053', lat: 19.1398, lng: 72.8256 },
+      { id: 'bkc', name: 'BKC (Bandra Kurla Complex)', area: 'G Block, Bandra East, Mumbai 400051', lat: 19.0653, lng: 72.8687 },
+      { id: 'bandraw', name: 'Bandra West / Pali Hill', area: 'Pali Hill, Bandra West, Mumbai 400050', lat: 19.0596, lng: 72.8295 },
+      { id: 'juhu', name: 'Juhu Beach', area: 'Juhu Tara Road, Mumbai 400049', lat: 19.0988, lng: 72.8264 },
+      { id: 'lowerparel', name: 'Lower Parel / Phoenix Palladium', area: 'Senapati Bapat Marg, Mumbai 400013', lat: 18.9953, lng: 72.8245 },
+      { id: 'dadar', name: 'Dadar', area: 'Dadar East / TT Circle, Mumbai 400014', lat: 19.0178, lng: 72.8478 },
+      { id: 'worli', name: 'Worli Sea Face', area: 'Worli, South Mumbai 400018', lat: 19.0166, lng: 72.8152 },
+      { id: 'marinedrive', name: 'Marine Drive', area: 'Netaji Subhash Chandra Bose Rd, Mumbai 400020', lat: 18.9432, lng: 72.8235 },
+      { id: 'colaba', name: 'Colaba / Gateway of India', area: 'Apollo Bandar, Colaba, Mumbai 400001', lat: 18.9220, lng: 72.8347 },
+      { id: 'thanew', name: 'Thane West / Viviana Mall', area: 'Eastern Express Hwy, Thane West 400606', lat: 19.2089, lng: 72.9718 },
+    ];
+
+    const PROVIDERS = {
+      rapido: { name: 'Rapido', short: 'R', bg: '#FACC15', fg: '#171717', scheme: 'rapido://', webUrl: 'https://www.rapido.bike/' },
+      uber: { name: 'Uber', short: 'U', bg: '#171717', fg: '#FFFFFF', scheme: 'uber://', webUrl: 'https://m.uber.com/' },
+      ola: { name: 'Ola', short: 'O', bg: '#22C55E', fg: '#FFFFFF', scheme: 'olacabs://', webUrl: 'https://book.olacabs.com/' },
+      indrive: { name: 'inDrive', short: 'in', bg: '#A3E635', fg: '#171717', scheme: 'indrive://', webUrl: 'https://indrive.com/' },
+    };
+
+    const CATEGORIES = ['All', 'Bike', 'Auto', 'Cab / Mini', 'Sedan', 'SUV', 'Premium'];
+
+    const RIDE_CATALOG = [
+      { provider: 'rapido', category: 'Bike', label: 'Rapido Bike', base: 18, perKm: 7.2, perMin: 0.4, etaMin: 2, speedKmh: 28 },
+      { provider: 'uber', category: 'Bike', label: 'Uber Moto', base: 22, perKm: 8.0, perMin: 0.5, etaMin: 3, speedKmh: 27 },
+      { provider: 'ola', category: 'Bike', label: 'Ola Bike', base: 20, perKm: 7.6, perMin: 0.4, etaMin: 4, speedKmh: 26 },
+
+      { provider: 'rapido', category: 'Auto', label: 'Rapido Auto', base: 24, perKm: 12.8, perMin: 0.6, etaMin: 3, speedKmh: 22 },
+      { provider: 'indrive', category: 'Auto', label: 'inDrive Auto', base: 25, perKm: 13.4, perMin: 0.6, etaMin: 5, speedKmh: 22 },
+      { provider: 'ola', category: 'Auto', label: 'Ola Auto', base: 27, perKm: 14.2, perMin: 0.7, etaMin: 4, speedKmh: 21 },
+      { provider: 'uber', category: 'Auto', label: 'Uber Auto', base: 29, perKm: 14.8, perMin: 0.7, etaMin: 4, speedKmh: 21 },
+
+      { provider: 'rapido', category: 'Cab / Mini', label: 'Rapido Cab', base: 44, perKm: 15.2, perMin: 0.9, etaMin: 5, speedKmh: 24 },
+      { provider: 'indrive', category: 'Cab / Mini', label: 'inDrive Cab', base: 46, perKm: 15.6, perMin: 0.8, etaMin: 6, speedKmh: 24 },
+      { provider: 'ola', category: 'Cab / Mini', label: 'Ola Mini', base: 50, perKm: 16.8, perMin: 1.0, etaMin: 5, speedKmh: 24 },
+      { provider: 'uber', category: 'Cab / Mini', label: 'Uber Go', base: 54, perKm: 17.5, perMin: 1.0, etaMin: 4, speedKmh: 25 },
+
+      { provider: 'indrive', category: 'Sedan', label: 'inDrive Sedan', base: 64, perKm: 18.8, perMin: 1.1, etaMin: 7, speedKmh: 25 },
+      { provider: 'ola', category: 'Sedan', label: 'Ola Prime Sedan', base: 68, perKm: 20.2, perMin: 1.2, etaMin: 6, speedKmh: 25 },
+      { provider: 'uber', category: 'Sedan', label: 'Uber Sedan', base: 74, perKm: 21.5, perMin: 1.2, etaMin: 5, speedKmh: 26 },
+
+      { provider: 'ola', category: 'SUV', label: 'Ola SUV', base: 108, perKm: 24.5, perMin: 1.4, etaMin: 8, speedKmh: 24 },
+      { provider: 'uber', category: 'SUV', label: 'Uber XL', base: 118, perKm: 26.2, perMin: 1.5, etaMin: 7, speedKmh: 24 },
+
+      { provider: 'uber', category: 'Premium', label: 'Uber Premier', base: 128, perKm: 28.5, perMin: 1.7, etaMin: 6, speedKmh: 26 },
+      { provider: 'ola', category: 'Premium', label: 'Ola Luxe', base: 136, perKm: 30.0, perMin: 1.8, etaMin: 9, speedKmh: 25 },
+    ];
+
+    // =========================================================================
+    // 2. STATE
+    // =========================================================================
+    let pickupLoc = { ...MUMBAI_PLACES[0] }; // Defaults to Powai, Hiranandani Gardens, Mumbai
+    let destLoc = null;
+
+    let activeField = null;
+    let activeTab = 'home';
+    let activeCategory = 'All';
+    let activeSort = 'cheapest';
+    let simulateIndriveOutage = false;
+    let isSatellite = true;
+    let sheetHeightMode = 'half';
+
+    let computedFares = [];
+    let currentDistanceKm = 0;
+    let currentDurationMin = 0;
+    let selectedRideForHandoff = null;
+
+    const geocodeCache = new Map();
+    const reverseGeocodeCache = new Map();
+    let searchDebounceTimer = null;
+    let activeGpsWatchId = null;
+    let activeGpsTimer = null;
+    let gpsAccuracyMeters = null;
+    let gpsBestFix = null;
+
+    let map = null;
+    let satelliteLayer = null;
+    let osmFallbackLayer = null;
+    let routeLayer = null;
+    let accuracyLayer = null;
+    let markersLayer = null;
+
+    // =========================================================================
+    // 3. INIT MAP (WITH GRACEFUL FALLBACK)
+    // =========================================================================
+    function init() {
+      try {
+        if (window.L) {
+          map = L.map('map', {
+            center: [19.1197, 72.9051], // Powai, Hiranandani Gardens, Mumbai
+            zoom: 14,
+            zoomControl: false,
+            attributionControl: true,
+          });
+
+          satelliteLayer = L.tileLayer(
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+            { attribution: 'Tiles &copy; Esri', maxZoom: 19 }
+          );
+
+          osmFallbackLayer = L.tileLayer(
+            'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+            { attribution: '&copy; OpenStreetMap contributors', maxZoom: 19 }
+          );
+
+          let satErrors = 0;
+          satelliteLayer.on('tileerror', () => {
+            satErrors += 1;
+            if (satErrors >= 3 && isSatellite && map) {
+              try {
+                map.removeLayer(satelliteLayer);
+                osmFallbackLayer.addTo(map);
+                isSatellite = false;
+                showToast('Switched to OpenStreetMap fallback');
+              } catch {}
+            }
+          });
+
+          satelliteLayer.addTo(map);
+          routeLayer = L.layerGroup().addTo(map);
+          accuracyLayer = L.layerGroup().addTo(map);
+          markersLayer = L.layerGroup().addTo(map);
+
+          satelliteLayer.on('load', dismissLoader);
+          updateMapMarkers();
+        }
+      } catch {}
+
+      setTimeout(dismissLoader, 1600);
+
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#search-panel-wrapper')) {
+          closeAllDropdowns();
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          closeAllDropdowns();
+          closeHandoffModal();
+        }
+      });
+
+      updateCompareButtonState();
+      renderHistory();
+      renderSavedPlaces();
+      refreshIcons();
+    }
+
+    function dismissLoader() {
+      const el = document.getElementById('map-loader');
+      if (el) {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 400);
+      }
+    }
+
+    // =========================================================================
+    // 4. DISTANCE & FARE CALCULATION
+    // =========================================================================
+    function haversineKm(lat1, lng1, lat2, lng2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLng = (lng2 - lng1) * Math.PI / 180;
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function calculateFares() {
+      if (!pickupLoc || !destLoc) {
+        computedFares = [];
+        currentDistanceKm = 0;
+        currentDurationMin = 0;
+        return;
+      }
+
+      const raw = haversineKm(pickupLoc.lat, pickupLoc.lng, destLoc.lat, destLoc.lng);
+      currentDistanceKm = Math.max(0.8, +(raw * 1.28).toFixed(1));
+      currentDurationMin = Math.max(7, Math.round((currentDistanceKm / 23) * 60) + 3);
+
+      computedFares = RIDE_CATALOG
+        .filter((item) => !(simulateIndriveOutage && item.provider === 'indrive'))
+        .map((item) => {
+          const durationMin = Math.max(6, Math.round((currentDistanceKm / item.speedKmh) * 60) + 2);
+          const fare = Math.round(item.base + currentDistanceKm * item.perKm + durationMin * item.perMin);
+          return {
+            ...item,
+            fare,
+            durationMin,
+            distanceKm: currentDistanceKm,
+            providerMeta: PROVIDERS[item.provider],
+          };
+        });
+    }
+
+    // =========================================================================
+    // 5. UNIFIED INLINE AUTOCOMPLETE DROPDOWN
+    // =========================================================================
+    function handleInputFocus(field) {
+      activeField = field;
+      const other = field === 'pickup' ? 'dest' : 'pickup';
+      document.getElementById(`${other}-dropdown`).classList.add('hidden');
+      const q = document.getElementById(`${field}-input`).value.trim();
+
+      if (!q) {
+        const anchor = pickupLoc || MUMBAI_PLACES[0];
+        const initial = MUMBAI_PLACES.map((p) => ({
+          ...p,
+          isExact: false,
+          distKm: +haversineKm(anchor.lat, anchor.lng, p.lat, p.lng).toFixed(1),
+        })).sort((a, b) => a.distKm - b.distKm).slice(0, 8);
+        renderDropdown(field, initial);
+      } else {
+        handleSearchInput(field, q);
+      }
+    }
+
+    function handleSearchInput(field, value) {
+      activeField = field;
+      document.getElementById(`${field}-clear-btn`).classList.toggle('hidden', value.length === 0);
+
+      if (field === 'pickup' && pickupLoc && value !== pickupLoc.name) {
+        pickupLoc = null;
+        gpsAccuracyMeters = null;
+        if (accuracyLayer) accuracyLayer.clearLayers();
+        hideGpsStatus();
+      } else if (field === 'dest' && destLoc && value !== destLoc.name) {
+        destLoc = null;
+      }
+      updateCompareButtonState();
+
+      clearTimeout(searchDebounceTimer);
+      const q = value.trim();
+      if (q.length < 2) {
+        const anchor = pickupLoc || MUMBAI_PLACES[0];
+        const list = MUMBAI_PLACES.map((p) => ({
+          ...p,
+          isExact: false,
+          distKm: +haversineKm(anchor.lat, anchor.lng, p.lat, p.lng).toFixed(1),
+        })).sort((a, b) => a.distKm - b.distKm).slice(0, 8);
+        renderDropdown(field, list);
+        return;
+      }
+
+      searchDebounceTimer = setTimeout(() => fetchUnifiedSuggestions(field, q), 300);
+    }
+
+    async function fetchUnifiedSuggestions(field, query) {
+      const key = query.toLowerCase();
+      const dropdown = document.getElementById(`${field}-dropdown`);
+
+      if (geocodeCache.has(key)) {
+        renderDropdown(field, geocodeCache.get(key));
+        return;
+      }
+
+      // Instant local exact matches first
+      const exactMatches = MUMBAI_PLACES
+        .filter((p) => p.name.toLowerCase().includes(key) || p.area.toLowerCase().includes(key))
+        .map((p) => ({ ...p, isExact: true, distKm: null }));
+
+      const seenNames = new Set();
+      const exactList = [];
+      exactMatches.forEach((m) => {
+        const k = m.name.toLowerCase();
+        if (!seenNames.has(k)) {
+          seenNames.add(k);
+          exactList.push(m);
+        }
+      });
+
+      const anchorLocal = exactList[0] || pickupLoc || MUMBAI_PLACES[0];
+      const nearbyLocal = MUMBAI_PLACES
+        .filter((p) => !seenNames.has(p.name.toLowerCase()))
+        .map((p) => ({
+          ...p,
+          isExact: false,
+          distKm: +haversineKm(anchorLocal.lat, anchorLocal.lng, p.lat, p.lng).toFixed(1),
+        }))
+        .filter((p) => p.distKm <= 6.5)
+        .sort((a, b) => a.distKm - b.distKm)
+        .slice(0, 4);
+
+      renderDropdown(field, [...exactList.slice(0, 5), ...nearbyLocal]);
+
+      // Enhance with Nominatim in background
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=4&countrycodes=in&q=${encodeURIComponent(query + ' Mumbai')}`;
+        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (!res.ok) return;
+        const data = await res.json();
+        const remoteMatches = (Array.isArray(data) ? data : []).map((item, idx) => {
+          const parts = String(item.display_name || '').split(',');
+          return {
+            id: 'nom-' + idx + '-' + Date.now(),
+            name: parts.slice(0, 2).join(', ').trim(),
+            area: parts.slice(2, 5).join(', ').trim() || 'Mumbai, Maharashtra',
+            lat: parseFloat(item.lat),
+            lng: parseFloat(item.lon),
+            isExact: true,
+            distKm: null,
+          };
+        });
+
+        remoteMatches.forEach((m) => {
+          const k = m.name.toLowerCase();
+          if (m.name && !isNaN(m.lat) && !isNaN(m.lng) && !seenNames.has(k)) {
+            seenNames.add(k);
+            exactList.push(m);
+          }
+        });
+
+        const unified = [...exactList.slice(0, 5), ...nearbyLocal];
+        geocodeCache.set(key, unified);
+        if (activeField === field && !dropdown.classList.contains('hidden')) {
+          renderDropdown(field, unified);
+        }
+      } catch {
+        geocodeCache.set(key, [...exactList.slice(0, 5), ...nearbyLocal]);
+      }
+    }
+
+    function renderDropdown(field, items) {
+      const dropdown = document.getElementById(`${field}-dropdown`);
+      if (!items || items.length === 0) {
+        dropdown.innerHTML = `<div class="px-3.5 py-4 text-center text-xs text-muted">No matching locations found</div>`;
+        dropdown.classList.remove('hidden');
+        return;
+      }
+
+      dropdown.innerHTML = items.map((loc) => {
+        const badge = loc.isExact
+          ? `<span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-brand-soft text-brand-dark shrink-0">EXACT MATCH</span>`
+          : `<span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-subtle text-muted shrink-0">NEARBY · ${loc.distKm} km</span>`;
+
+        const encoded = JSON.stringify(loc).replace(/'/g, '&#39;');
+        return `
+          <button
+            type="button"
+            onclick='selectSuggestion("${field}", ${encoded})'
+            class="w-full text-left px-3.5 py-2.5 hover:bg-subtle transition flex items-start gap-2.5 press"
+          >
+            <div class="w-7 h-7 rounded-xl ${loc.isExact ? 'bg-brand-soft text-brand-dark' : 'bg-subtle text-muted'} flex items-center justify-center shrink-0 mt-0.5">
+              <i data-lucide="${loc.isExact ? 'map-pin' : 'compass'}" class="w-3.5 h-3.5"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-[13px] font-bold text-ink truncate">${loc.name}</p>
+                ${badge}
+              </div>
+              <p class="text-[11px] text-muted truncate mt-0.5">${loc.area}</p>
+            </div>
+          </button>`;
+      }).join('');
+
+      dropdown.classList.remove('hidden');
+      refreshIcons();
+    }
+
+    function selectSuggestion(field, loc) {
+      if (field === 'pickup') {
+        pickupLoc = loc;
+        gpsAccuracyMeters = null;
+        if (accuracyLayer) accuracyLayer.clearLayers();
+        hideGpsStatus();
+        document.getElementById('pickup-input').value = loc.name;
+        document.getElementById('pickup-clear-btn').classList.remove('hidden');
+      } else {
+        destLoc = loc;
+        document.getElementById('dest-input').value = loc.name;
+        document.getElementById('dest-clear-btn').classList.remove('hidden');
+      }
+
+      closeAllDropdowns();
+      updateCompareButtonState();
+      calculateFares();
+      updateMapMarkers();
+    }
+
+    function clearField(field) {
+      const inp = document.getElementById(`${field}-input`);
+      inp.value = '';
+      document.getElementById(`${field}-clear-btn`).classList.add('hidden');
+      if (field === 'pickup') {
+        pickupLoc = null;
+        gpsAccuracyMeters = null;
+        if (accuracyLayer) accuracyLayer.clearLayers();
+        hideGpsStatus();
+      }
+      if (field === 'dest') destLoc = null;
+      updateCompareButtonState();
+      updateMapMarkers();
+      inp.focus();
+    }
+
+    function closeAllDropdowns() {
+      document.getElementById('pickup-dropdown').classList.add('hidden');
+      document.getElementById('dest-dropdown').classList.add('hidden');
+      activeField = null;
+    }
+
+    function swapLocations() {
+      const tmpLoc = pickupLoc;
+      pickupLoc = destLoc;
+      destLoc = tmpLoc;
+
+      const pInput = document.getElementById('pickup-input');
+      const dInput = document.getElementById('dest-input');
+      const tmpVal = pInput.value;
+      pInput.value = dInput.value;
+      dInput.value = tmpVal;
+
+      document.getElementById('pickup-clear-btn').classList.toggle('hidden', pInput.value.length === 0);
+      document.getElementById('dest-clear-btn').classList.toggle('hidden', dInput.value.length === 0);
+
+      closeAllDropdowns();
+      updateCompareButtonState();
+      calculateFares();
+      updateMapMarkers();
+      showToast('Swapped pickup & destination');
+    }
+
+    function updateCompareButtonState() {
+      const btn = document.getElementById('compare-rides-btn');
+      const badge = document.getElementById('route-summary-badge');
+      const ready = Boolean(pickupLoc && destLoc);
+
+      if (ready) {
+        btn.disabled = false;
+        btn.className = 'w-full mt-3 py-3 rounded-2xl bg-brand hover:bg-brand-dark text-white font-bold text-[13.5px] shadow-sm transition press flex items-center justify-center gap-2 cursor-pointer';
+        calculateFares();
+        document.getElementById('route-badge-text').textContent = `${currentDistanceKm} km · ~${currentDurationMin}m`;
+        badge.classList.remove('hidden');
+        badge.classList.add('flex');
+      } else {
+        btn.disabled = true;
+        btn.className = 'w-full mt-3 py-3 rounded-2xl bg-gray-200 text-gray-500 font-bold text-[13.5px] transition flex items-center justify-center gap-2 cursor-not-allowed';
+        badge.classList.add('hidden');
+        badge.classList.remove('flex');
+      }
+    }
+
+    // =========================================================================
+    // 6. HIGH-ACCURACY GPS DETECTION & REVERSE GEOCODING
+    // =========================================================================
+    function getReverseCacheKey(lat, lng) {
+      return `${Number(lat).toFixed(4)},${Number(lng).toFixed(4)}`;
+    }
+
+    function readReverseCache(key) {
+      if (reverseGeocodeCache.has(key)) return reverseGeocodeCache.get(key);
+      try {
+        const parsed = safeGetStorage(sessionStorage, 'fare_rev_' + key, null);
+        if (parsed) {
+          reverseGeocodeCache.set(key, parsed);
+          return parsed;
+        }
+      } catch {}
+      return null;
+    }
+
+    function writeReverseCache(key, value) {
+      reverseGeocodeCache.set(key, value);
+      try {
+        safeSetStorage(sessionStorage, 'fare_rev_' + key, value);
+      } catch {}
+    }
+
+    function setGpsButtonLoading(isLoading) {
+      const btn = document.getElementById('pickup-gps-btn');
+      const icon = document.getElementById('pickup-gps-icon');
+      if (!btn || !icon) return;
+      btn.disabled = isLoading;
+      if (isLoading) {
+        icon.setAttribute('data-lucide', 'loader-2');
+        icon.classList.add('animate-spin');
+      } else {
+        icon.setAttribute('data-lucide', 'crosshair');
+        icon.classList.remove('animate-spin');
+      }
+      refreshIcons();
+    }
+
+    function showGpsStatus(type, message, options = {}) {
+      const banner = document.getElementById('gps-status-banner');
+      const dot = document.getElementById('gps-status-dot');
+      const text = document.getElementById('gps-status-text');
+      const badge = document.getElementById('gps-accuracy-badge');
+      const manualBtn = document.getElementById('gps-manual-btn');
+      if (!banner) return;
+
+      const styles = {
+        loading: 'mt-2.5 px-3 py-2 rounded-xl border border-brand/25 bg-brand-soft/40 text-brand-dark text-[11px] font-medium flex items-center justify-between gap-2 transition',
+        success: 'mt-2.5 px-3 py-2 rounded-xl border border-brand/30 bg-brand-soft/55 text-brand-dark text-[11px] font-medium flex items-center justify-between gap-2 transition',
+        warn: 'mt-2.5 px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-medium flex items-center justify-between gap-2 transition',
+        error: 'mt-2.5 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 text-[11px] font-medium flex items-center justify-between gap-2 transition',
+      };
+
+      const dotColors = {
+        loading: 'w-2 h-2 rounded-full bg-brand animate-pulse shrink-0',
+        success: 'w-2 h-2 rounded-full bg-brand shrink-0',
+        warn: 'w-2 h-2 rounded-full bg-amber-500 shrink-0',
+        error: 'w-2 h-2 rounded-full bg-red-500 shrink-0',
+      };
+
+      banner.className = styles[type] || styles.loading;
+      dot.className = dotColors[type] || dotColors.loading;
+      text.textContent = message;
+
+      if (typeof options.accuracy === 'number' && isFinite(options.accuracy)) {
+        badge.textContent = `±${Math.round(options.accuracy)}m`;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+
+      manualBtn.classList.toggle('hidden', !options.showManual);
+    }
+
+    function hideGpsStatus() {
+      const banner = document.getElementById('gps-status-banner');
+      if (banner) banner.classList.add('hidden');
+    }
+
+    function focusPickupManually() {
+      const inp = document.getElementById('pickup-input');
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
+    }
+
+    function stopGpsWatch() {
+      if (activeGpsWatchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(activeGpsWatchId);
+        activeGpsWatchId = null;
+      }
+      if (activeGpsTimer !== null) {
+        clearTimeout(activeGpsTimer);
+        activeGpsTimer = null;
+      }
+      setGpsButtonLoading(false);
+    }
+
+    function formatNominatimAddress(data, lat, lng) {
+      const addr = data && data.address ? data.address : {};
+      const building = addr.amenity || addr.building || addr.office || addr.commercial || '';
+      const houseRoad = [addr.house_number, addr.road || addr.street || addr.pedestrian].filter(Boolean).join(' ').trim();
+      const subLocality = addr.neighbourhood || addr.suburb || addr.quarter || addr.residential || addr.city_district || '';
+      const city = addr.city || addr.town || addr.village || addr.municipality || addr.state_district || '';
+      const state = addr.state || '';
+      const postcode = addr.postcode || '';
+
+      const primaryParts = [];
+      if (building) primaryParts.push(building);
+      else if (houseRoad) primaryParts.push(houseRoad);
+      if (subLocality && !primaryParts.includes(subLocality)) primaryParts.push(subLocality);
+
+      const primary = primaryParts.length > 0
+        ? primaryParts.join(', ')
+        : (city || `${lat.toFixed(4)}, ${lng.toFixed(4)}`);
+
+      const secondaryParts = [];
+      if (building && houseRoad) secondaryParts.push(houseRoad);
+      if (city && !primaryParts.includes(city)) secondaryParts.push(city);
+      const statePin = [state, postcode].filter(Boolean).join(' ').trim();
+      if (statePin) secondaryParts.push(statePin);
+
+      return { name: primary, area: secondaryParts.join(', ') || `${lat.toFixed(4)}, ${lng.toFixed(4)}`, ok: true };
+    }
+
+    async function reverseGeocodeCoords(lat, lng) {
+      const key = getReverseCacheKey(lat, lng);
+      const cached = readReverseCache(key);
+      if (cached) return cached;
+
+      if (!navigator.onLine) {
+        return {
+          name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+          area: 'Address lookup unavailable — tap to edit manually',
+          ok: false,
+        };
+      }
+
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`;
+        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error('HTTP error');
+        const data = await res.json();
+        const formatted = formatNominatimAddress(data, lat, lng);
+        writeReverseCache(key, formatted);
+        return formatted;
+      } catch {
+        return {
+          name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+          area: 'Address lookup unavailable — tap to edit manually',
+          ok: false,
+        };
+      }
+    }
+
+    async function applyDetectedFix(coords, isFinal) {
+      const { latitude, longitude, accuracy } = coords;
+      gpsAccuracyMeters = accuracy;
+
+      const resolved = await reverseGeocodeCoords(latitude, longitude);
+      pickupLoc = {
+        id: 'gps-' + Date.now(),
+        name: resolved.name,
+        area: resolved.area,
+        lat: latitude,
+        lng: longitude,
+        isGps: true,
+        accuracy,
+      };
+
+      document.getElementById('pickup-input').value = pickupLoc.name;
+      document.getElementById('pickup-clear-btn').classList.remove('hidden');
+      closeAllDropdowns();
+      updateCompareButtonState();
+      updateMapMarkers();
+
+      if (map) {
+        map.flyTo([latitude, longitude], Math.max(map.getZoom(), 16), { duration: 0.7 });
+      }
+
+      if (!resolved.ok) {
+        showGpsStatus('warn', 'Address lookup unavailable — tap to edit manually', { accuracy, showManual: true });
+      } else if (isFinal && accuracy > 60) {
+        showGpsStatus('warn', `Low GPS accuracy (~${Math.round(accuracy)}m) — drag pin or edit address manually`, { accuracy, showManual: true });
+      } else if (isFinal) {
+        showGpsStatus('success', `Current location detected (±${Math.round(accuracy)}m)`, { accuracy });
+      }
+    }
+
+    function detectGPSLocation(centerOnly) {
+      if (!navigator.geolocation) {
+        showGpsStatus('error', 'Geolocation is not supported in this browser.', { showManual: true });
+        return;
+      }
+
+      stopGpsWatch();
+      gpsBestFix = null;
+      setGpsButtonLoading(true);
+      showGpsStatus('loading', 'Detecting your precise location...');
+
+      const geoOptions = { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 };
+
+      const finalizeBestFix = async () => {
+        const best = gpsBestFix;
+        stopGpsWatch();
+        if (!best) return;
+        if (centerOnly && map) {
+          map.flyTo([best.latitude, best.longitude], Math.max(map.getZoom(), 16), { duration: 0.7 });
+          showGpsStatus('success', `Current location detected (±${Math.round(best.accuracy)}m)`, { accuracy: best.accuracy });
+          return;
+        }
+        await applyDetectedFix(best, true);
+        showToast(best.accuracy <= 60 ? 'Current location detected' : `GPS locked (~${Math.round(best.accuracy)}m)`);
+      };
+
+      activeGpsWatchId = navigator.geolocation.watchPosition(
+        async (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+
+          if (!gpsBestFix || accuracy < gpsBestFix.accuracy) {
+            gpsBestFix = { latitude, longitude, accuracy };
+          }
+
+          if (accuracy <= 35) {
+            await finalizeBestFix();
+          } else {
+            showGpsStatus('loading', 'Improving location accuracy...', { accuracy });
+            gpsAccuracyMeters = accuracy;
+            pickupLoc = {
+              id: 'gps-refining',
+              name: pickupLoc ? pickupLoc.name : 'Current location',
+              area: `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`,
+              lat: latitude,
+              lng: longitude,
+              isGps: true,
+              accuracy,
+            };
+            updateMapMarkers();
+            if (!activeGpsTimer) {
+              activeGpsTimer = setTimeout(() => { finalizeBestFix(); }, 8000);
+            }
+          }
+        },
+        (err) => {
+          stopGpsWatch();
+          if (err && err.code === 1) {
+            showGpsStatus('error', 'Location permission is required to detect your current pickup point.', { showManual: true });
+          } else if (err && err.code === 2) {
+            showGpsStatus('error', 'GPS unavailable or disabled on this device.', { showManual: true });
+          } else if (err && err.code === 3) {
+            if (gpsBestFix) {
+              finalizeBestFix();
+            } else {
+              showGpsStatus('warn', 'Location request timed out. Try again or enter manually.', { showManual: true });
+            }
+          } else {
+            showGpsStatus('error', 'Unable to detect location right now.', { showManual: true });
+          }
+        },
+        geoOptions
+      );
+    }
+
+    // =========================================================================
+    // 7. MAP MARKERS, GPS ACCURACY CIRCLE & ROUTE POLYLINE
+    // =========================================================================
+    function updateMapMarkers() {
+      if (!map || !routeLayer || !accuracyLayer || !markersLayer) return;
+      routeLayer.clearLayers();
+      accuracyLayer.clearLayers();
+      markersLayer.clearLayers();
+
+      if (pickupLoc) {
+        if (typeof gpsAccuracyMeters === 'number' && isFinite(gpsAccuracyMeters) && gpsAccuracyMeters > 0) {
+          L.circle([pickupLoc.lat, pickupLoc.lng], {
+            radius: gpsAccuracyMeters,
+            color: '#2563EB',
+            weight: 1.5,
+            opacity: 0.6,
+            fillColor: '#3B82F6',
+            fillOpacity: 0.16,
+          }).addTo(accuracyLayer);
+        }
+
+        const pickupIcon = L.divIcon({
+          html: `
+            <div class="drag-pin flex flex-col items-center">
+              <div class="bg-white text-ink px-2.5 py-0.5 rounded-full shadow-float border border-line text-[10px] font-bold whitespace-nowrap mb-1">Pickup</div>
+              <div class="w-4 h-4 rounded-full bg-brand border-2 border-white pickup-pulse shadow-md"></div>
+            </div>`,
+          className: '', iconSize: [70, 42], iconAnchor: [35, 34],
+        });
+        const pMarker = L.marker([pickupLoc.lat, pickupLoc.lng], { icon: pickupIcon, draggable: true }).addTo(markersLayer);
+        pMarker.on('dragend', async (e) => {
+          const ll = e.target.getLatLng();
+          gpsAccuracyMeters = null;
+          accuracyLayer.clearLayers();
+          showGpsStatus('loading', 'Updating pickup address...');
+          const resolved = await reverseGeocodeCoords(ll.lat, ll.lng);
+          pickupLoc = {
+            id: 'pin-p-' + Date.now(),
+            name: resolved.name,
+            area: resolved.area,
+            lat: ll.lat,
+            lng: ll.lng,
+          };
+          document.getElementById('pickup-input').value = pickupLoc.name;
+          document.getElementById('pickup-clear-btn').classList.remove('hidden');
+          updateCompareButtonState();
+          updateMapMarkers();
+          if (resolved.ok) {
+            showGpsStatus('success', 'Pickup updated from map pin');
+          } else {
+            showGpsStatus('warn', 'Address lookup unavailable — tap to edit manually', { showManual: true });
+          }
+          showToast('Pickup updated from map pin');
+        });
+      }
+
+      if (destLoc) {
+        const destIcon = L.divIcon({
+          html: `
+            <div class="drag-pin flex flex-col items-center">
+              <div class="bg-ink text-white px-2.5 py-0.5 rounded-full shadow-float text-[10px] font-bold whitespace-nowrap mb-1">Destination</div>
+              <div class="w-4 h-4 rounded-[4px] bg-red-500 border-2 border-white shadow-md"></div>
+            </div>`,
+          className: '', iconSize: [90, 42], iconAnchor: [45, 34],
+        });
+        const dMarker = L.marker([destLoc.lat, destLoc.lng], { icon: destIcon, draggable: true }).addTo(markersLayer);
+        dMarker.on('dragend', (e) => {
+          const ll = e.target.getLatLng();
+          destLoc = {
+            id: 'pin-d-' + Date.now(),
+            name: `Pinned destination (${ll.lat.toFixed(3)}, ${ll.lng.toFixed(3)})`,
+            area: `${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`,
+            lat: ll.lat, lng: ll.lng,
+          };
+          document.getElementById('dest-input').value = destLoc.name;
+          updateCompareButtonState();
+          updateMapMarkers();
+          showToast('Destination updated from map pin');
+        });
+      }
+
+      if (pickupLoc && destLoc) {
+        const p = [pickupLoc.lat, pickupLoc.lng];
+        const d = [destLoc.lat, destLoc.lng];
+        const midLat = (p[0] + d[0]) / 2 + 0.004;
+        const midLng = (p[1] + d[1]) / 2 - 0.003;
+        L.polyline([p, [midLat, midLng], d], { color: '#16A34A', weight: 8, opacity: 0.22, lineCap: 'round' }).addTo(routeLayer);
+        L.polyline([p, [midLat, midLng], d], { color: '#16A34A', weight: 4, opacity: 0.96, lineCap: 'round' }).addTo(routeLayer);
+        recenterRoute();
+      } else if (pickupLoc) {
+        map.panTo([pickupLoc.lat, pickupLoc.lng]);
+      }
+    }
+
+    function recenterRoute() {
+      if (!map) return;
+      if (pickupLoc && destLoc) {
+        const bounds = L.latLngBounds([pickupLoc.lat, pickupLoc.lng], [destLoc.lat, destLoc.lng]);
+        map.fitBounds(bounds, { paddingTopLeft: [40, 220], paddingBottomRight: [40, 120], maxZoom: 14 });
+      } else if (pickupLoc) {
+        map.flyTo([pickupLoc.lat, pickupLoc.lng], 14, { duration: 0.6 });
+      }
+    }
+
+    function toggleMapLayer() {
+      if (!map || !satelliteLayer || !osmFallbackLayer) return;
+      if (isSatellite) {
+        map.removeLayer(satelliteLayer);
+        osmFallbackLayer.addTo(map);
+        isSatellite = false;
+        showToast('Switched to OpenStreetMap');
+      } else {
+        map.removeLayer(osmFallbackLayer);
+        satelliteLayer.addTo(map);
+        isSatellite = true;
+        showToast('Switched to Satellite view');
+      }
+    }
+
+    // =========================================================================
+    // 8. MULTI-PLATFORM RIDE COMPARISON SHEET
+    // =========================================================================
+    function openCompareResults() {
+      if (!pickupLoc || !destLoc) return;
+      calculateFares();
+      saveToHistory(pickupLoc, destLoc, currentDistanceKm);
+      renderHistory();
+      closeAllDropdowns();
+      switchTab('compare');
+    }
+
+    function editFromCompare() {
+      switchTab('home');
+      setTimeout(() => document.getElementById('dest-input').focus(), 100);
+    }
+
+    function renderCategoryPills() {
+      document.getElementById('category-pills').innerHTML = CATEGORIES.map((cat) => {
+        const count = cat === 'All' ? computedFares.length : computedFares.filter((f) => f.category === cat).length;
+        const active = cat === activeCategory;
+        return `
+          <button onclick="selectCategory('${cat}')" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition press ${active ? 'bg-brand text-white' : 'bg-subtle text-ink hover:bg-gray-200'}">
+            <span>${cat}</span>
+            <span class="text-[9.5px] font-bold opacity-80">${count}</span>
+          </button>`;
+      }).join('');
+    }
+
+    function selectCategory(cat) {
+      activeCategory = cat;
+      renderCompareView();
+    }
+
+    function setSort(key) {
+      activeSort = key;
+      document.querySelectorAll('.sort-btn').forEach((btn) => {
+        const current = btn.dataset.sort === key;
+        btn.className = current
+          ? 'sort-btn px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-ink text-white transition press shrink-0'
+          : 'sort-btn px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-subtle text-muted hover:text-ink transition press shrink-0';
+      });
+      renderCompareView();
+    }
+
+    function getFilteredFares() {
+      const list = activeCategory === 'All' ? [...computedFares] : computedFares.filter((f) => f.category === activeCategory);
+      if (activeSort === 'cheapest') list.sort((a, b) => a.fare - b.fare);
+      if (activeSort === 'pickup') list.sort((a, b) => a.etaMin - b.etaMin);
+      if (activeSort === 'duration') list.sort((a, b) => a.durationMin - b.durationMin);
+      if (activeSort === 'provider') list.sort((a, b) => a.providerMeta.name.localeCompare(b.providerMeta.name));
+      return list;
+    }
+
+    function renderCompareView() {
+      renderCategoryPills();
+      document.getElementById('outage-banner').classList.toggle('hidden', !simulateIndriveOutage);
+
+      if (!pickupLoc || !destLoc) {
+        document.getElementById('compare-route-summary').textContent = 'Select pickup & destination';
+        document.getElementById('compare-route-meta').textContent = 'Tap Edit to enter locations';
+        document.getElementById('best-recommendation-slot').innerHTML = '';
+        document.getElementById('compare-list').innerHTML = `<div class="py-10 text-center text-xs text-muted">Enter both pickup and destination above to compare rides.</div>`;
+        return;
+      }
+
+      document.getElementById('compare-route-summary').textContent = `${pickupLoc.name} → ${destLoc.name}`;
+      document.getElementById('compare-route-meta').textContent = `${currentDistanceKm} km · ~${currentDurationMin} min drive · Illustrative Estimates`;
+
+      const list = getFilteredFares();
+      const sortedByPrice = [...list].sort((a, b) => a.fare - b.fare);
+
+      const bestSlot = document.getElementById('best-recommendation-slot');
+      if (sortedByPrice.length > 0) {
+        const best = sortedByPrice[0];
+        const pm = best.providerMeta;
+        const peers = computedFares.filter((f) => f.category === best.category);
+        const highest = peers.reduce((a, b) => (a.fare > b.fare ? a : b));
+        const diff = highest.fare - best.fare;
+
+        bestSlot.innerHTML = `
+          <div class="p-3.5 rounded-2xl bg-brand-soft/45 border border-brand/30">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand text-white text-[10px] font-bold">
+                BEST PRICE
+              </span>
+              <span class="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200/70 px-2 py-0.5 rounded-full">Estimate</span>
+            </div>
+            <div class="flex items-center justify-between gap-2.5 mb-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-xs shadow-sm shrink-0" style="background:${pm.bg}; color:${pm.fg};">${pm.short}</div>
+                <div class="min-w-0">
+                  <p class="font-extrabold text-[14.5px] text-ink truncate">${best.label}</p>
+                  <p class="text-[11px] text-muted">${best.category} · ${best.etaMin} min ETA · ${best.durationMin} min</p>
+                </div>
+              </div>
+              <p class="font-extrabold text-[21px] text-ink shrink-0">₹${best.fare}</p>
+            </div>
+            ${diff > 0 ? `<p class="text-[11px] font-semibold text-brand-dark mb-2.5">Save ₹${diff} vs ${highest.label} in ${best.category}</p>` : ''}
+            <button onclick="openHandoffModal('${best.label}')" class="w-full py-2.5 rounded-xl bg-brand hover:bg-brand-dark text-white font-bold text-[12.5px] transition press flex items-center justify-center gap-1.5">
+              <span>Continue to ${pm.name}</span>
+              <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>`;
+      } else {
+        bestSlot.innerHTML = '';
+      }
+
+      const cheapestByCat = {};
+      computedFares.forEach((f) => {
+        if (!cheapestByCat[f.category] || f.fare < cheapestByCat[f.category]) cheapestByCat[f.category] = f.fare;
+      });
+
+      document.getElementById('compare-list').innerHTML = list.map((item) => {
+        const pm = item.providerMeta;
+        const diff = item.fare - cheapestByCat[item.category];
+        const isCheapest = diff === 0;
+        return `
+          <div class="p-3 rounded-2xl border ${isCheapest ? 'border-brand/50 bg-white' : 'border-line bg-white'} flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0" style="background:${pm.bg}; color:${pm.fg};">${pm.short}</div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <p class="font-bold text-[13px] text-ink truncate">${item.label}</p>
+                  <span class="text-[9px] font-semibold text-muted bg-subtle px-1.5 py-0.5 rounded">${item.category}</span>
+                </div>
+                <p class="text-[10.5px] text-muted">${item.etaMin} min ETA · ${item.durationMin} min · Estimate</p>
+              </div>
+            </div>
+            <div class="flex flex-col items-end gap-1 shrink-0">
+              <div class="flex items-center gap-1.5">
+                ${isCheapest ? `<span class="text-[9px] font-bold text-brand-dark bg-brand-soft px-1.5 py-0.5 rounded-full">Cheapest</span>` : `<span class="text-[10px] font-medium text-muted">+₹${diff}</span>`}
+                <span class="font-extrabold text-[15px] text-ink">₹${item.fare}</span>
+              </div>
+              <button onclick="openHandoffModal('${item.label}')" class="px-3 py-1 rounded-full ${isCheapest ? 'bg-brand text-white' : 'bg-subtle text-ink hover:bg-gray-200'} text-[10.5px] font-bold transition press">Continue to ${pm.name}</button>
+            </div>
+          </div>`;
+      }).join('');
+
+      refreshIcons();
+    }
+
+    function cycleSheetHeight() {
+      const sheet = document.getElementById('view-compare');
+      const label = document.getElementById('sheet-size-label');
+      if (sheetHeightMode === 'half') { sheetHeightMode = 'full'; sheet.style.height = '76vh'; label.textContent = 'Full'; }
+      else if (sheetHeightMode === 'full') { sheetHeightMode = 'peek'; sheet.style.height = '28vh'; label.textContent = 'Peek'; }
+      else { sheetHeightMode = 'half'; sheet.style.height = '60vh'; label.textContent = 'Half'; }
+    }
+
+    function togglePartialOutage(forceState) {
+      simulateIndriveOutage = typeof forceState === 'boolean' ? forceState : !simulateIndriveOutage;
+      document.getElementById('outage-btn').className = simulateIndriveOutage
+        ? 'px-2 py-1 rounded-full bg-amber-100 border border-amber-300 text-[9.5px] font-bold text-amber-800 shrink-0 transition'
+        : 'px-2 py-1 rounded-full bg-subtle border border-line text-[9.5px] font-bold text-muted hover:text-ink shrink-0 transition';
+      calculateFares();
+      renderCompareView();
+      showToast(simulateIndriveOutage ? 'Simulated inDrive outage' : 'All providers restored');
+    }
+
+    // =========================================================================
+    // 9. TABS, HISTORY & SAVED ROUTES
+    // =========================================================================
+    function switchTab(tab) {
+      activeTab = tab;
+      document.getElementById('view-compare').classList.toggle('hidden', tab !== 'compare');
+      document.getElementById('view-history').classList.toggle('hidden', tab !== 'history');
+      document.getElementById('view-saved').classList.toggle('hidden', tab !== 'saved');
+
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        const current = btn.dataset.tab === tab;
+        btn.className = current
+          ? 'nav-btn px-4 py-2 rounded-full flex flex-col items-center gap-0.5 transition press bg-ink text-white'
+          : 'nav-btn px-4 py-2 rounded-full flex flex-col items-center gap-0.5 transition press text-muted hover:text-ink';
+      });
+
+      if (tab === 'compare') renderCompareView();
+      if (tab === 'history') renderHistory();
+      if (tab === 'saved') renderSavedPlaces();
+      refreshIcons();
+    }
+
+    function getHistory() {
+      return safeGetStorage(localStorage, 'fare_history', []);
+    }
+    function saveToHistory(p, d, distKm) {
+      const h = getHistory().filter((x) => !(x.pName === p.name && x.dName === d.name));
+      h.unshift({ p, d, pName: p.name, dName: d.name, distKm });
+      safeSetStorage(localStorage, 'fare_history', h.slice(0, 12));
+    }
+    function renderHistory() {
+      const h = getHistory();
+      const c = document.getElementById('history-list');
+      if (h.length === 0) {
+        c.innerHTML = `<div class="py-10 text-center text-xs text-muted">No recent searches yet.</div>`;
+        return;
+      }
+      c.innerHTML = h.map((item, i) => `
+        <button onclick="reloadHistory(${i})" class="w-full text-left p-3 rounded-2xl border border-line hover:border-brand/50 transition flex items-center justify-between gap-2 press">
+          <div class="min-w-0">
+            <p class="text-[12.5px] font-bold text-ink truncate">${item.pName} → ${item.dName}</p>
+            <p class="text-[11px] text-muted">${item.distKm} km · Tap to compare</p>
+          </div>
+          <i data-lucide="chevron-right" class="w-4 h-4 text-muted shrink-0"></i>
+        </button>`).join('');
+      refreshIcons();
+    }
+    function reloadHistory(idx) {
+      const item = getHistory()[idx];
+      if (!item) return;
+      pickupLoc = item.p;
+      destLoc = item.d;
+      document.getElementById('pickup-input').value = pickupLoc.name;
+      document.getElementById('dest-input').value = destLoc.name;
+      document.getElementById('pickup-clear-btn').classList.remove('hidden');
+      document.getElementById('dest-clear-btn').classList.remove('hidden');
+      updateCompareButtonState();
+      updateMapMarkers();
+      openCompareResults();
+    }
+    function clearHistory() {
+      safeRemoveStorage(localStorage, 'fare_history');
+      renderHistory();
+      showToast('History cleared');
+    }
+
+    function getSavedPlaces() {
+      const fallback = [
+        { label: 'BKC (Bandra Kurla Complex)', ...MUMBAI_PLACES[14] },
+        { label: 'Mumbai Airport Terminal 2', ...MUMBAI_PLACES[10] },
+      ];
+      return safeGetStorage(localStorage, 'fare_saved_v2', fallback);
+    }
+    function renderSavedPlaces() {
+      const list = getSavedPlaces();
+      const c = document.getElementById('saved-list');
+      c.innerHTML = list.map((loc, idx) => `
+        <div class="p-3 rounded-2xl border border-line flex items-center justify-between gap-2">
+          <button onclick="applySavedAsDest(${idx})" class="flex-1 min-w-0 text-left flex items-center gap-2.5 press">
+            <div class="w-8 h-8 rounded-xl bg-brand-soft text-brand-dark flex items-center justify-center shrink-0">
+              <i data-lucide="bookmark" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0">
+              <p class="text-[12.5px] font-bold text-ink truncate">${loc.label || loc.name}</p>
+              <p class="text-[11px] text-muted truncate">${loc.area}</p>
+            </div>
+          </button>
+          <button onclick="removeSaved(${idx})" class="w-7 h-7 rounded-full hover:bg-red-50 text-muted hover:text-red-600 flex items-center justify-center shrink-0">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>`).join('');
+      refreshIcons();
+    }
+    function applySavedAsDest(idx) {
+      const loc = getSavedPlaces()[idx];
+      if (!loc) return;
+      selectSuggestion('dest', loc);
+      switchTab('home');
+      showToast(`Set destination to ${loc.name}`);
+    }
+    function saveCurrentAsPlace() {
+      if (!destLoc) { showToast('Select a destination first'); return; }
+      const list = getSavedPlaces();
+      if (list.some((x) => x.name === destLoc.name)) { showToast('Already saved'); return; }
+      list.unshift({ label: destLoc.name, ...destLoc });
+      safeSetStorage(localStorage, 'fare_saved_v2', list);
+      renderSavedPlaces();
+      showToast('Route destination saved');
+    }
+    function removeSaved(idx) {
+      const list = getSavedPlaces();
+      list.splice(idx, 1);
+      safeSetStorage(localStorage, 'fare_saved_v2', list);
+      renderSavedPlaces();
+    }
+
+    // =========================================================================
+    // 10. DEEP-LINK HANDOFF MODAL
+    // =========================================================================
+    function openHandoffModal(label) {
+      const ride = computedFares.find((r) => r.label === label);
+      if (!ride) return;
+      selectedRideForHandoff = ride;
+      const pm = ride.providerMeta;
+      const logo = document.getElementById('handoff-logo');
+      logo.style.background = pm.bg;
+      logo.style.color = pm.fg;
+      logo.textContent = pm.short;
+
+      document.getElementById('handoff-title').textContent = `Continue to ${pm.name}`;
+      document.getElementById('handoff-subtitle').textContent = `${ride.label} · Est. ₹${ride.fare}`;
+      document.getElementById('handoff-pickup').textContent = pickupLoc.name;
+      document.getElementById('handoff-dest').textContent = destLoc.name;
+      document.getElementById('handoff-scheme').textContent = `${pm.scheme}?pickup=${pickupLoc.lat.toFixed(3)},${pickupLoc.lng.toFixed(3)}&drop=${destLoc.lat.toFixed(3)},${destLoc.lng.toFixed(3)}`;
+      document.getElementById('handoff-app-label').textContent = `Open ${pm.name} App`;
+      document.getElementById('handoff-web-link').href = pm.webUrl;
+      document.getElementById('handoff-modal').classList.remove('hidden');
+      refreshIcons();
+    }
+
+    function closeHandoffModal() {
+      document.getElementById('handoff-modal').classList.add('hidden');
+    }
+
+    function launchDeepLink() {
+      if (!selectedRideForHandoff) return;
+      showToast(`Opening ${selectedRideForHandoff.providerMeta.name}…`);
+      closeHandoffModal();
+      try {
+        window.location.href = selectedRideForHandoff.providerMeta.scheme;
+      } catch {}
+    }
+
+    function copyBookingDetails() {
+      if (!selectedRideForHandoff) return;
+      const text = `${selectedRideForHandoff.label} (${selectedRideForHandoff.providerMeta.name}) — Est. ₹${selectedRideForHandoff.fare}\nPickup: ${pickupLoc.name}\nDestination: ${destLoc.name}\nLink: ${selectedRideForHandoff.providerMeta.webUrl}`;
+      try {
+        const el = document.createElement('textarea');
+        el.value = text;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+        showToast('Booking link copied');
+      } catch {
+        showToast('Copy failed');
+      }
+    }
+
+    // =========================================================================
+    // 11. TOAST HELPER
+    // =========================================================================
+    let toastTimer;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toast-text').textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.add('hidden'), 2400);
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.sqlite3
+.env
+
+# Node / Web / Mobile
+node_modules/
+dist/
+build/
+.expo/
+.expo-shared/
+android/
+ios/
+*.log
