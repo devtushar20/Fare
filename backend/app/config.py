@@ -1,5 +1,6 @@
 """Server-side application configuration loaded from environment variables."""
 
+import os
 from functools import lru_cache
 from typing import List
 
@@ -84,7 +85,14 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [item.strip() for item in self.allowed_origins.split(",") if item.strip()]
+        origins = [item.strip() for item in self.allowed_origins.split(",") if item.strip()]
+        for env_name in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL"):
+            hostname = os.getenv(env_name)
+            if hostname:
+                origin = hostname if hostname.startswith("http") else f"https://{hostname}"
+                if origin not in origins:
+                    origins.append(origin)
+        return origins
 
 
 @lru_cache
