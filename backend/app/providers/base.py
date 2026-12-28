@@ -75,8 +75,8 @@ class ProviderQuoteRequest:
     dest_lat: float
     dest_lng: float
     dest_name: str
-    distance_km: float
-    duration_min: int
+    distance_km: float | None
+    duration_min: int | None
     include_estimates: bool = True
     currency: str = "INR"
 

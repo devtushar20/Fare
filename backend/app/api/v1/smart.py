@@ -89,7 +89,7 @@ async def evaluate_user_alerts(
             dest_name=al.dest_name,
             category=al.category,
             include_estimates=True,
-            allow_remote_routing=False,
+            allow_remote_routing=True,
         )
         quotes = res["quotes"]
         min_fare = min((q["fare"] for q in quotes if q["fare"] is not None), default=None)

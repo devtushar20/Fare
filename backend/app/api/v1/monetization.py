@@ -102,8 +102,11 @@ def get_sponsored_ad_slot(
     if not campaign:
         return {"ad": None}
 
-    campaign.impressions += 1
-    db.commit()
+    try:
+        campaign.impressions += 1
+        db.commit()
+    except Exception:
+        db.rollback()
     return {
         "ad": {
             "campaign_id": campaign.id,

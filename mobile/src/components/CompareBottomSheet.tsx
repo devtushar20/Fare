@@ -44,7 +44,9 @@ export function CompareBottomSheet({
           </Text>
           <Text style={styles.routeMeta}>
             {comparison
-              ? `${comparison.route.distance_km} km · ~${comparison.route.duration_min} min`
+              ? comparison.route.routing_available && comparison.route.distance_km !== null
+                ? `${comparison.route.distance_km} km · ~${comparison.route.duration_min ?? '—'} min`
+                : 'Road routing unavailable'
               : 'Tap Edit to choose locations'}
           </Text>
         </View>

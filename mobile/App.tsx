@@ -8,6 +8,7 @@ import {
   Alert,
   AppState,
   BackHandler,
+  KeyboardAvoidingView,
   Platform,
   StyleSheet,
   Text,
@@ -18,6 +19,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   appleAuthSignIn,
   compareRides,
+  fetchRoute,
   reverseGeocode,
   searchLocations,
   setMobileToken,
@@ -32,6 +34,7 @@ import type {
   MobileTab,
   PlaceSuggestion,
   RideCategory,
+  RouteResult,
   SortMode,
 } from './src/types/fare';
 
@@ -61,6 +64,9 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState<RideCategory>('all');
   const [activeSort, setActiveSort] = useState<SortMode>('price_asc');
   const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
+  const [routeData, setRouteData] = useState<RouteResult | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [comparing, setComparing] = useState(false);
   const [history, setHistory] = useState<Array<{ pickup: PlaceSuggestion; destination: PlaceSuggestion }>>([]);
 
@@ -88,6 +94,44 @@ export default function App() {
     });
     return () => sub.remove();
   }, [activeField, activeTab]);
+
+  // Keep road route synced whenever pickup or destination changes
+  useEffect(() => {
+    if (!pickup || !destination) {
+      setRouteData(null);
+      setRouteLoading(false);
+      setSelectedRouteIndex(0);
+      return;
+    }
+    let cancelled = false;
+    setRouteData(null);
+    setSelectedRouteIndex(0);
+    setRouteLoading(true);
+    fetchRoute(pickup.lat, pickup.lng, destination.lat, destination.lng)
+      .then((res) => {
+        if (!cancelled) setRouteData(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRouteData({
+            routing_available: false,
+            route_source: 'routing_unavailable',
+            status_message: 'Road routing unavailable.',
+            distance_km: null,
+            duration_min: null,
+            geometry: null,
+            polyline: [],
+            alternatives: [],
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRouteLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pickup, destination]);
 
   // Refresh comparison when app resumes from background / provider switch
   useEffect(() => {
@@ -151,6 +195,8 @@ export default function App() {
     try {
       const res = await compareRides(p, d, cat, sort, true);
       setComparison(res);
+      setRouteData(res.route);
+      setSelectedRouteIndex(0);
       setActiveTab('compare');
       const nextHist = [{ pickup: p, destination: d }, ...history].slice(0, 10);
       setHistory(nextHist);
@@ -183,21 +229,37 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <View style={styles.root}>
+      <KeyboardAvoidingView
+        style={styles.root}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <StatusBar style="light" />
         <FareMapView
           pickup={pickup}
           destination={destination}
           gpsLocation={gpsLocation}
-          polyline={comparison?.route.polyline ?? []}
+          routeData={routeData}
+          routeLoading={routeLoading}
+          selectedRouteIndex={selectedRouteIndex}
           isSatellite={isSatellite}
+          onSelectRouteIndex={setSelectedRouteIndex}
           onToggleLayer={() => setIsSatellite((prev) => !prev)}
           onAdjustPickup={async (lat, lng) => {
             try {
               const rev = await reverseGeocode(lat, lng);
-              const updated: PlaceSuggestion = { id: `pin-${Date.now()}`, ...rev };
+              const updated: PlaceSuggestion = { id: `pin-p-${Date.now()}`, ...rev };
               setPickup(updated);
               setPickupText(updated.name);
+            } catch {
+              // ignore
+            }
+          }}
+          onAdjustDestination={async (lat, lng) => {
+            try {
+              const rev = await reverseGeocode(lat, lng);
+              const updated: PlaceSuggestion = { id: `pin-d-${Date.now()}`, ...rev };
+              setDestination(updated);
+              setDestText(updated.name);
             } catch {
               // ignore
             }
@@ -216,8 +278,10 @@ export default function App() {
               canCompare={Boolean(pickup && destination)}
               comparing={comparing}
               routeBadge={
-                comparison
-                  ? `${comparison.route.distance_km} km · ~${comparison.route.duration_min}m`
+                routeData
+                  ? routeData.routing_available && routeData.distance_km !== null
+                    ? `${routeData.distance_km} km · ~${routeData.duration_min ?? '—'}m`
+                    : 'Route unavailable'
                   : null
               }
               onFocusField={(f) => {
@@ -354,7 +418,7 @@ export default function App() {
             </View>
           </View>
         </SafeAreaView>
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaProvider>
   );
 }

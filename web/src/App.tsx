@@ -35,7 +35,7 @@ import {
 import { AccountModal } from './components/AccountModal';
 import { BottomNav } from './components/BottomNav';
 import { CompareSheet } from './components/CompareSheet';
-import { FareMap } from './components/FareMap';
+import { FareMap, type MapSafePadding } from './components/FareMap';
 import { HandoffModal } from './components/HandoffModal';
 import { HistorySheet } from './components/HistorySheet';
 import { PriceTrendsModal, type PriceTrendsData } from './components/PriceTrendsModal';
@@ -50,6 +50,7 @@ import type {
   PlaceSuggestion,
   RideCategory,
   RideQuote,
+  RouteResult,
   SavedPlaceItem,
   SearchHistoryItem,
   SortMode,
@@ -103,8 +104,9 @@ export function App() {
 
   const [isSatellite, setIsSatellite] = useState(true);
   const [mapPickTarget, setMapPickTarget] = useState<'pickup' | 'dest' | null>(null);
-  const [routePolyline, setRoutePolyline] = useState<[number, number][]>([]);
-  const [routeMeta, setRouteMeta] = useState<{ distanceKm: number; durationMin: number } | null>(null);
+  const [routeData, setRouteData] = useState<RouteResult | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [activeCategory, setActiveCategory] = useState<RideCategory>('all');
@@ -153,11 +155,57 @@ export function App() {
   const [sponsoredAd, setSponsoredAd] = useState<SponsoredAdSlot | null>(null);
   const [trendsData, setTrendsData] = useState<PriceTrendsData | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [safePadding, setSafePadding] = useState<MapSafePadding>({
+    top: 200,
+    bottom: 70,
+    leftPanelWidth: 0,
+  });
 
+  const appRootRef = useRef<HTMLDivElement | null>(null);
   const searchTimerRef = useRef<number | null>(null);
   const gpsWatchRef = useRef<number | null>(null);
   const gpsTimeoutRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  // Dynamically measure rendered top search panel & bottom nav bounds for exact map framing
+  useEffect(() => {
+    const measureChrome = () => {
+      const root = appRootRef.current;
+      if (!root) return;
+      const cardEl = root.querySelector('.fare-search-card');
+      const navPillEl = root.querySelector('nav .glass-light');
+      const cardRect = cardEl?.getBoundingClientRect();
+      const navRect = navPillEl?.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.visualViewport?.height || window.innerHeight;
+
+      const top = cardRect ? Math.ceil(cardRect.bottom) : 196;
+      const bottom = navRect ? Math.ceil(Math.max(60, vh - navRect.top)) : 70;
+      const leftPanelWidth = vw >= 640 && cardRect ? Math.ceil(cardRect.right) : 0;
+
+      setSafePadding((prev) =>
+        prev.top === top && prev.bottom === bottom && prev.leftPanelWidth === leftPanelWidth
+          ? prev
+          : { top, bottom, leftPanelWidth },
+      );
+    };
+
+    measureChrome();
+    const ro = new ResizeObserver(measureChrome);
+    if (appRootRef.current) {
+      const cardEl = appRootRef.current.querySelector('.fare-search-card');
+      const navPillEl = appRootRef.current.querySelector('nav .glass-light');
+      if (cardEl) ro.observe(cardEl);
+      if (navPillEl) ro.observe(navPillEl);
+    }
+    window.addEventListener('resize', measureChrome);
+    window.visualViewport?.addEventListener('resize', measureChrome);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measureChrome);
+      window.visualViewport?.removeEventListener('resize', measureChrome);
+    };
+  }, [activeField, gpsState.type, routeData]);
 
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -195,31 +243,55 @@ export function App() {
     }
   }, []);
 
-  // Keep road route preview synced whenever both pickup and destination exist
+  // Keep real road route preview synced whenever pickup or destination changes
   useEffect(() => {
     if (!pickup || !destination) {
-      setRoutePolyline([]);
-      setRouteMeta(null);
+      setRouteData(null);
+      setRouteLoading(false);
+      setSelectedRouteIndex(0);
       return;
     }
     let cancelled = false;
+    setRouteData(null);
+    setSelectedRouteIndex(0);
+    setRouteLoading(true);
     fetchRoute(pickup.lat, pickup.lng, destination.lat, destination.lng)
       .then((res) => {
         if (cancelled) return;
-        setRoutePolyline(res.polyline);
-        setRouteMeta({ distanceKm: res.distance_km, durationMin: res.duration_min });
+        setRouteData(res);
       })
       .catch(() => {
         if (cancelled) return;
-        setRoutePolyline([
-          [pickup.lat, pickup.lng],
-          [destination.lat, destination.lng],
-        ]);
+        setRouteData({
+          routing_available: false,
+          route_source: 'routing_unavailable',
+          status_message: 'Road routing service unavailable.',
+          distance_km: null,
+          duration_min: null,
+          geometry: null,
+          polyline: [],
+          alternatives: [],
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setRouteLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [pickup, destination]);
+
+  const activeRouteOption =
+    routeData?.routing_available && selectedRouteIndex > 0
+      ? routeData.alternatives[selectedRouteIndex - 1]
+      : null;
+  const routeMeta = routeData
+    ? {
+        routingAvailable: routeData.routing_available,
+        distanceKm: activeRouteOption ? activeRouteOption.distance_km : routeData.distance_km,
+        durationMin: activeRouteOption ? activeRouteOption.duration_min : routeData.duration_min,
+      }
+    : null;
 
   const loadSuggestions = useCallback(
     async (q: string) => {
@@ -468,8 +540,8 @@ export function App() {
           include_estimates: est,
         });
         setComparison(res);
-        setRoutePolyline(res.route.polyline);
-        setRouteMeta({ distanceKm: res.route.distance_km, durationMin: res.route.duration_min });
+        setRouteData(res.route);
+        setSelectedRouteIndex(0);
         setActiveTab('compare');
 
         const cheapest = res.recommendations.cheapest_comparable;
@@ -657,14 +729,21 @@ export function App() {
   };
 
   return (
-    <div className="relative w-full h-full">
+    <div ref={appRootRef} className="relative w-full h-[100dvh] min-h-0 overflow-hidden">
       <FareMap
         pickup={pickup}
         destination={destination}
         gpsLocation={gpsLocation}
-        routePolyline={routePolyline}
+        routeData={routeData}
+        routeLoading={routeLoading}
+        selectedRouteIndex={selectedRouteIndex}
         isSatellite={isSatellite}
         mapPickTarget={mapPickTarget}
+        safePadding={safePadding}
+        onSelectRouteIndex={(idx) => {
+          setSelectedRouteIndex(idx);
+          notify(idx === 0 ? 'Selected primary road route' : `Selected alternative route ${idx}`);
+        }}
         onToggleLayer={() => {
           setIsSatellite((prev) => !prev);
           notify(isSatellite ? 'Switched to Street Map' : 'Switched to Satellite View');
@@ -706,7 +785,7 @@ export function App() {
       />
 
       {/* Bottom Sheets */}
-      <main className="fixed z-30 bottom-[74px] sm:bottom-[82px] inset-x-3 sm:inset-x-auto sm:left-5 sm:w-[420px] pointer-events-none">
+      <main className="fixed z-30 bottom-[66px] sm:bottom-[80px] inset-x-2.5 sm:inset-x-auto sm:left-5 sm:w-[360px] md:w-[420px] pointer-events-none">
         {activeTab === 'compare' && (
           <CompareSheet
             comparison={comparison}
@@ -857,7 +936,11 @@ export function App() {
         )}
       </main>
 
-      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+      <BottomNav
+        activeTab={activeTab}
+        hideOnMobile={activeField !== null}
+        onSelectTab={setActiveTab}
+      />
 
       <HandoffModal
         quote={handoffQuote}

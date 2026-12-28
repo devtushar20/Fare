@@ -66,8 +66,8 @@ class FavouriteRouteCreate(BaseModel):
 class SearchHistoryCreate(BaseModel):
     pickup: GeoPoint
     destination: GeoPoint
-    distance_km: float = Field(..., ge=0.0)
-    duration_min: int = Field(default=0, ge=0)
+    distance_km: float | None = Field(default=None, ge=0.0)
+    duration_min: int | None = Field(default=None, ge=0)
     lowest_fare_inr: float | None = Field(default=None, ge=0.0)
     cheapest_provider: str | None = Field(default=None, max_length=32)
 

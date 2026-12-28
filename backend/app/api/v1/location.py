@@ -1,9 +1,8 @@
 """Location search, reverse geocoding, airport shortcuts, nearby discovery, and road routing."""
 
 from fastapi import APIRouter, Query, Request
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 
+from app.core.rate_limit import limiter
 from app.schemas.core import RouteRequest
 from app.services.location import (
     AIRPORT_SHORTCUTS,
@@ -13,7 +12,6 @@ from app.services.location import (
 )
 from app.services.routing import compute_route
 
-limiter = Limiter(key_func=get_remote_address)
 router = APIRouter(prefix="/locations", tags=["Location Engine"])
 
 

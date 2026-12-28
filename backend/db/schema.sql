@@ -93,8 +93,8 @@ CREATE TABLE IF NOT EXISTS search_history (
     dest_area VARCHAR(255) NOT NULL,
     dest_lat DOUBLE PRECISION NOT NULL,
     dest_lng DOUBLE PRECISION NOT NULL,
-    distance_km DOUBLE PRECISION NOT NULL,
-    duration_min INTEGER NOT NULL,
+    distance_km DOUBLE PRECISION,
+    duration_min INTEGER,
     lowest_fare_inr DOUBLE PRECISION,
     cheapest_provider VARCHAR(32),
     searched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -113,8 +113,8 @@ CREATE TABLE IF NOT EXISTS comparison_snapshots (
     dest_name VARCHAR(255) NOT NULL,
     dest_lat DOUBLE PRECISION NOT NULL,
     dest_lng DOUBLE PRECISION NOT NULL,
-    distance_km DOUBLE PRECISION NOT NULL,
-    duration_min INTEGER NOT NULL,
+    distance_km DOUBLE PRECISION,
+    duration_min INTEGER,
     route_source VARCHAR(32) NOT NULL,
     payload_json JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
+import logging
 import time
 from typing import Any
 
@@ -17,12 +18,19 @@ from app.providers.base import (
     ProviderAdapterResult,
     ProviderQuoteRequest,
 )
-from app.providers.registry import build_estimated_quotes_for_provider, get_provider_adapters
+from app.providers.registry import (
+    TariffBenchmark,
+    build_estimated_quotes_for_provider,
+    get_provider_adapters,
+    load_active_tariff_benchmarks,
+)
 from app.services.routing import compute_route
+
+logger = logging.getLogger("fare.comparison")
 
 
 async def _run_single_adapter(
-    db: Session,
+    tariffs_by_provider: dict[str, list[TariffBenchmark]],
     adapter: BaseRideProviderAdapter,
     req: ProviderQuoteRequest,
     simulate_outage_ids: set[str] | None = None,
@@ -70,6 +78,7 @@ async def _run_single_adapter(
                 latency_ms=int((time.perf_counter() - t0) * 1000),
             )
         except asyncio.TimeoutError:
+            logger.warning("Provider adapter timeout provider=%s", adapter.provider_id)
             return ProviderAdapterResult(
                 provider_id=adapter.provider_id,
                 provider_name=adapter.provider_name,
@@ -83,6 +92,7 @@ async def _run_single_adapter(
                 latency_ms=int((time.perf_counter() - t0) * 1000),
             )
         except Exception as exc:
+            logger.warning("Provider adapter failed provider=%s err=%s", adapter.provider_id, type(exc).__name__)
             return ProviderAdapterResult(
                 provider_id=adapter.provider_id,
                 provider_name=adapter.provider_name,
@@ -97,14 +107,19 @@ async def _run_single_adapter(
             )
 
     # Not live-configured: strictly report partner_access_required / unavailable.
-    if req.include_estimates and settings.enable_tariff_estimates:
-        est_quotes = build_estimated_quotes_for_provider(db, adapter, req, settings.quote_ttl_seconds)
+    if req.include_estimates and settings.enable_tariff_estimates and req.distance_km is not None:
+        est_quotes = build_estimated_quotes_for_provider(
+            tariffs_by_provider, adapter, req, settings.quote_ttl_seconds
+        )
     else:
         est_quotes = []
 
     if adapter.provider_id == "indrive":
         reason = "inDrive operates peer-to-peer fare bidding with no public live quote API. Deep link available."
         status_label: Any = "unavailable"
+    elif req.include_estimates and settings.enable_tariff_estimates and req.distance_km is None:
+        reason = f"{adapter.provider_name} live API unconfigured and road routing is unavailable for distance estimates."
+        status_label = "partner_access_required"
     else:
         reason = f"{adapter.provider_name} official live API partner credentials not configured."
         status_label = "partner_access_required"
@@ -157,7 +172,6 @@ def _build_recommendations(
             "category_benchmarks": {},
         }
 
-    # Comparable benchmarks within identical ride categories
     category_benchmarks: dict[str, dict[str, Any]] = {}
     for q in quotes:
         if q.fare is None:
@@ -195,7 +209,7 @@ def _build_recommendations(
     with_dur = [q for q in pool if q.journey_duration_min is not None]
     shortest = min(with_dur, key=lambda x: (x.journey_duration_min or 999, x.fare or 999999)) if with_dur else cheapest
 
-    max_fare = max(q.fare or 1.0 for q in pool)
+    max_fare = max(q.fare or 1.0 for q in pool) or 1.0
     max_eta = max((q.estimated_pickup_min or 5) for q in pool) or 1
     max_dur = max((q.journey_duration_min or 15) for q in pool) or 1
 
@@ -265,8 +279,13 @@ async def run_comparison(
     include_estimates: bool = True,
     simulate_outage_providers: list[str] | None = None,
     allow_remote_routing: bool = True,
+    preloaded_tariffs: dict[str, list[TariffBenchmark]] | None = None,
 ) -> dict[str, Any]:
-    """Execute full route calculation + parallel provider fan-out + normalized comparison."""
+    """Execute real road route calculation + parallel provider fan-out + normalized comparison."""
+    tariffs_by_provider = (
+        preloaded_tariffs if preloaded_tariffs is not None else load_active_tariff_benchmarks(db)
+    )
+
     route = await compute_route(
         pickup_lat, pickup_lng, dest_lat, dest_lng, allow_remote=allow_remote_routing
     )
@@ -285,7 +304,7 @@ async def run_comparison(
     adapters = get_provider_adapters()
     outage_set = {p.lower().strip() for p in (simulate_outage_providers or []) if p}
     adapter_results = await asyncio.gather(
-        *[_run_single_adapter(db, adapter, req, outage_set) for adapter in adapters]
+        *[_run_single_adapter(tariffs_by_provider, adapter, req, outage_set) for adapter in adapters]
     )
 
     all_quotes: list[NormalizedQuote] = []
@@ -308,7 +327,6 @@ async def run_comparison(
             }
         )
 
-    # Category cheapest map across all returned quotes
     category_cheapest: dict[str, float] = {}
     for q in all_quotes:
         if q.fare is None:
@@ -339,14 +357,27 @@ async def run_comparison(
     estimated_count = sum(1 for q in all_quotes if q.quote_type == "estimated")
     unavailable_providers = [p["provider_name"] for p in provider_statuses if p["quote_count"] == 0]
 
+    notice = (
+        "Live partner quotes are marked LIVE. Indicative tariff benchmarks are marked ESTIMATE — verify final fare inside the provider app before confirming."
+    )
+    if not route.get("routing_available"):
+        notice = (
+            "Road routing service is currently unavailable, so road distance and distance-based tariff estimates are withheld. Live provider checks and direct app links remain active."
+        )
+
     return {
         "route": {
             "pickup": {"name": pickup_name, "lat": pickup_lat, "lng": pickup_lng},
             "destination": {"name": dest_name, "lat": dest_lat, "lng": dest_lng},
+            "routing_available": route["routing_available"],
+            "route_source": route["route_source"],
+            "status_message": route.get("status_message"),
             "distance_km": route["distance_km"],
             "duration_min": route["duration_min"],
+            "summary": route.get("summary"),
+            "geometry": route.get("geometry"),
             "polyline": route["polyline"],
-            "route_source": route["route_source"],
+            "alternatives": route.get("alternatives", []),
         },
         "summary": {
             "total_quotes": len(all_quotes),
@@ -356,9 +387,7 @@ async def run_comparison(
             "quote_ttl_seconds": get_settings().quote_ttl_seconds,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "category_counts": category_counts,
-            "transparency_notice": (
-                "Live partner quotes are marked LIVE. Indicative tariff benchmarks are marked ESTIMATE — verify final fare inside the provider app before confirming."
-            ),
+            "transparency_notice": notice,
         },
         "recommendations": recs,
         "quotes": [_serialize_quote(q, category_cheapest) for q in filtered],

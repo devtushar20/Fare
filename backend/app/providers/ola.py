@@ -83,7 +83,7 @@ class OlaAdapter(BaseRideProviderAdapter):
             low_f = float(low if low is not None else high)
             high_f = float(high if high is not None else low)
             mid = round((low_f + high_f) / 2.0, 2)
-            dur_min = max(4, int(round(float(est.get("travel_time_in_minutes") or req.duration_min))))
+            dur_min = max(4, int(round(float(est.get("travel_time_in_minutes") or req.duration_min or 15))))
             cat = normalize_category(cat_raw)
             quotes.append(
                 self.make_quote(

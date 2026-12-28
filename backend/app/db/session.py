@@ -1,5 +1,7 @@
-"""Database engine, session lifecycle, and reference seed helpers."""
+"""Database engine, session lifecycle, serverless-safe auto-init, and reference seed helpers."""
 
+import logging
+from threading import Lock
 from typing import Generator
 
 from sqlalchemy import create_engine, select
@@ -8,18 +10,23 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 from app.models.entities import AdCampaign, Base, TariffModel
 
-_settings = get_settings()
+logger = logging.getLogger("fare.db")
 
-_connect_args = {"check_same_thread": False} if _settings.database_url.startswith("sqlite") else {}
+_settings = get_settings()
+_db_url = _settings.effective_database_url
+_connect_args = {"check_same_thread": False} if _db_url.startswith("sqlite") else {}
 
 engine = create_engine(
-    _settings.database_url,
+    _db_url,
     connect_args=_connect_args,
     pool_pre_ping=True,
     future=True,
 )
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+_init_lock = Lock()
+_initialized_url: str | None = None
 
 # Configurable Mumbai regional tariff reference parameters (used ONLY when
 # include_estimates=true & ENABLE_TARIFF_ESTIMATES=true, and NEVER labelled live).
@@ -47,6 +54,7 @@ DEFAULT_MUMBAI_TARIFF_MODELS = [
 
 def init_db() -> None:
     """Create schema tables if missing and seed configurable regional tariff models."""
+    global _initialized_url
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         existing_tariffs = db.execute(select(TariffModel.id).limit(1)).first()
@@ -80,9 +88,22 @@ def init_db() -> None:
                 )
             )
         db.commit()
+    _initialized_url = str(engine.url)
+
+
+def ensure_db_initialized() -> None:
+    """Idempotently initialize schema & seeds even when ASGI skips lifespan startup."""
+    current_url = str(engine.url)
+    if _initialized_url == current_url:
+        return
+    with _init_lock:
+        if _initialized_url != current_url:
+            logger.info("Initializing database schema and seed data")
+            init_db()
 
 
 def get_db() -> Generator[Session, None, None]:
+    ensure_db_initialized()
     db = SessionLocal()
     try:
         yield db

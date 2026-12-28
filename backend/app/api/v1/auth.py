@@ -1,11 +1,10 @@
 """Authentication routes: registration, login, refresh, Google & Apple Sign-In."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.rate_limit import limiter
 from app.db.session import get_db
 from app.models.entities import User, UserConsent
 from app.schemas.account import (
@@ -24,7 +23,6 @@ from app.services.auth import (
     verify_password,
 )
 
-limiter = Limiter(key_func=get_remote_address)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 

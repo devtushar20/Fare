@@ -1,27 +1,48 @@
-import { useRef } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MapView, { Circle, Marker, Polyline } from 'react-native-maps';
 import { Layers, Maximize2 } from 'lucide-react-native';
-import type { PlaceSuggestion } from '../types/fare';
+import type { PlaceSuggestion, RouteGeometry, RouteResult } from '../types/fare';
 
 interface FareMapViewProps {
   pickup: PlaceSuggestion | null;
   destination: PlaceSuggestion | null;
   gpsLocation: { lat: number; lng: number; accuracy: number } | null;
-  polyline: [number, number][];
+  routeData: RouteResult | null;
+  routeLoading: boolean;
+  selectedRouteIndex: number;
   isSatellite: boolean;
+  onSelectRouteIndex: (idx: number) => void;
   onToggleLayer: () => void;
   onAdjustPickup: (lat: number, lng: number) => void;
+  onAdjustDestination: (lat: number, lng: number) => void;
+}
+
+function geoJsonToCoords(
+  geometry?: RouteGeometry | null,
+  polyline?: [number, number][],
+): Array<{ latitude: number; longitude: number }> {
+  if (geometry && geometry.type === 'LineString' && geometry.coordinates.length >= 2) {
+    return geometry.coordinates.map(([longitude, latitude]) => ({ latitude, longitude }));
+  }
+  if (polyline && polyline.length >= 2) {
+    return polyline.map(([latitude, longitude]) => ({ latitude, longitude }));
+  }
+  return [];
 }
 
 export function FareMapView({
   pickup,
   destination,
   gpsLocation,
-  polyline,
+  routeData,
+  routeLoading,
+  selectedRouteIndex,
   isSatellite,
+  onSelectRouteIndex,
   onToggleLayer,
   onAdjustPickup,
+  onAdjustDestination,
 }: FareMapViewProps) {
   const mapRef = useRef<MapView | null>(null);
 
@@ -32,26 +53,27 @@ export function FareMapView({
     longitudeDelta: 0.045,
   };
 
-  const routeCoords =
-    polyline.length >= 2
-      ? polyline.map(([latitude, longitude]) => ({ latitude, longitude }))
-      : pickup && destination
-        ? [
-            { latitude: pickup.lat, longitude: pickup.lng },
-            { latitude: destination.lat, longitude: destination.lng },
-          ]
-        : [];
+  const allRouteCoords = useMemo(() => {
+    if (!routeData?.routing_available) return [];
+    const primary = geoJsonToCoords(routeData.geometry, routeData.polyline);
+    const alts = (routeData.alternatives || []).map((a) => geoJsonToCoords(a.geometry, a.polyline));
+    return [primary, ...alts].filter((arr) => arr.length >= 2);
+  }, [routeData]);
+
+  const safeIdx = selectedRouteIndex < allRouteCoords.length ? selectedRouteIndex : 0;
+  const activeRouteCoords = allRouteCoords[safeIdx] ?? [];
 
   const handleFitRoute = () => {
     if (!mapRef.current) return;
-    if (pickup && destination) {
-      mapRef.current.fitToCoordinates(
-        [
-          { latitude: pickup.lat, longitude: pickup.lng },
-          { latitude: destination.lat, longitude: destination.lng },
-        ],
-        { edgePadding: { top: 240, right: 48, bottom: 180, left: 48 }, animated: true },
-      );
+    const fitPoints: Array<{ latitude: number; longitude: number }> = [...activeRouteCoords];
+    if (pickup) fitPoints.push({ latitude: pickup.lat, longitude: pickup.lng });
+    if (destination) fitPoints.push({ latitude: destination.lat, longitude: destination.lng });
+
+    if (fitPoints.length >= 2) {
+      mapRef.current.fitToCoordinates(fitPoints, {
+        edgePadding: { top: 240, right: 48, bottom: 190, left: 48 },
+        animated: true,
+      });
     } else if (pickup) {
       mapRef.current.animateToRegion(
         { latitude: pickup.lat, longitude: pickup.lng, latitudeDelta: 0.025, longitudeDelta: 0.025 },
@@ -59,6 +81,12 @@ export function FareMapView({
       );
     }
   };
+
+  useEffect(() => {
+    handleFitRoute();
+  }, [pickup, destination, activeRouteCoords]);
+
+  const altCount = Math.max(0, allRouteCoords.length - 1);
 
   return (
     <View style={StyleSheet.absoluteFillObject}>
@@ -103,16 +131,60 @@ export function FareMapView({
         {destination && (
           <Marker
             coordinate={{ latitude: destination.lat, longitude: destination.lng }}
+            draggable
             title="Destination"
             description={destination.name}
             pinColor="#EF4444"
+            onDragEnd={(e) => {
+              const { latitude, longitude } = e.nativeEvent.coordinate;
+              onAdjustDestination(latitude, longitude);
+            }}
           />
         )}
 
-        {routeCoords.length >= 2 && (
-          <Polyline coordinates={routeCoords} strokeColor="#16A34A" strokeWidth={4.5} />
+        {/* Alternative road routes rendered underneath active road route */}
+        {allRouteCoords.map((coords, idx) =>
+          idx === safeIdx ? null : (
+            <Polyline
+              key={`alt-route-${idx}`}
+              coordinates={coords}
+              strokeColor="#64748B"
+              strokeWidth={4}
+              lineDashPattern={[6, 6]}
+              tappable
+              onPress={() => onSelectRouteIndex(idx)}
+            />
+          ),
+        )}
+
+        {/* Active OSRM/Directions GeoJSON road route (NEVER a straight-line fallback) */}
+        {activeRouteCoords.length >= 2 && (
+          <Polyline coordinates={activeRouteCoords} strokeColor="#16A34A" strokeWidth={4.5} />
         )}
       </MapView>
+
+      {pickup && destination && routeLoading && (
+        <View style={styles.statusChip}>
+          <Text style={styles.statusChipText}>Finding road route…</Text>
+        </View>
+      )}
+
+      {pickup && destination && !routeLoading && routeData && !routeData.routing_available && (
+        <View style={[styles.statusChip, styles.statusChipWarn]}>
+          <Text style={styles.statusChipText}>Road routing unavailable</Text>
+        </View>
+      )}
+
+      {pickup && destination && !routeLoading && altCount > 0 && (
+        <TouchableOpacity
+          style={styles.statusChip}
+          onPress={() => onSelectRouteIndex((safeIdx + 1) % allRouteCoords.length)}
+        >
+          <Text style={styles.statusChipText}>
+            {safeIdx === 0 ? 'Primary road route' : `Alt route ${safeIdx}`} · Switch ({allRouteCoords.length})
+          </Text>
+        </TouchableOpacity>
+      )}
 
       <View style={styles.controls}>
         <TouchableOpacity style={styles.controlBtn} onPress={handleFitRoute} activeOpacity={0.85}>
@@ -144,5 +216,22 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.18,
     shadowRadius: 8,
     elevation: 5,
+  },
+  statusChip: {
+    position: 'absolute',
+    right: 14,
+    bottom: 92,
+    backgroundColor: 'rgba(17,24,39,0.82)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 99,
+  },
+  statusChipWarn: {
+    backgroundColor: 'rgba(120,53,15,0.92)',
+  },
+  statusChipText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
   },
 });

@@ -31,7 +31,7 @@ interface SearchHeaderProps {
   savedPlaces: SavedPlaceItem[];
   recentSearches: SearchHistoryItem[];
   airports: PlaceSuggestion[];
-  routeMeta: { distanceKm: number; durationMin: number } | null;
+  routeMeta: { distanceKm: number | null; durationMin: number | null; routingAvailable: boolean } | null;
   gpsState: GpsBannerState;
   gpsLoading: boolean;
   canCompare: boolean;
@@ -235,25 +235,33 @@ export function SearchHeader({
   };
 
   return (
-    <header ref={headerRef} className="fixed top-0 inset-x-0 z-30 safe-top px-3 sm:px-5 pointer-events-none">
-      <div className="max-w-lg sm:max-w-[420px] sm:mx-0 mx-auto pointer-events-auto">
-        <div className="bg-white rounded-[24px] shadow-card border border-line/80 p-3.5 sm:p-4">
+    <header ref={headerRef} className="fixed top-0 inset-x-0 z-30 safe-top px-2.5 sm:px-5 pointer-events-none">
+      <div className="max-w-lg sm:max-w-[360px] md:max-w-[420px] sm:mx-0 mx-auto pointer-events-auto">
+        <div className="fare-search-card bg-white rounded-[22px] sm:rounded-[24px] shadow-card border border-line/80 p-2.5 sm:p-4">
           {/* Brand + Route Summary + Airport Shortcut + Account */}
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-brand flex items-center justify-center shadow-sm shrink-0">
-                <span className="font-extrabold text-[13px] text-white leading-none">F</span>
+          <div className="fare-search-brand flex items-center justify-between gap-1.5 sm:gap-2 mb-2 sm:mb-3">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-brand flex items-center justify-center shadow-sm shrink-0">
+                <span className="font-extrabold text-[12px] sm:text-[13px] text-white leading-none">F</span>
               </div>
-              <span className="font-extrabold text-[15px] tracking-tight text-ink">FARE</span>
+              <span className="font-extrabold text-[14px] sm:text-[15px] tracking-tight text-ink">FARE</span>
               <span className="text-[10.5px] font-medium text-muted hidden sm:inline truncate">· Mumbai</span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               {routeMeta && (
-                <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-subtle border border-line text-[11px] font-semibold text-ink">
-                  <Route className="w-3 h-3 text-brand" />
+                <div
+                  className={`flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border text-[10.5px] sm:text-[11px] font-semibold ${
+                    routeMeta.routingAvailable && routeMeta.distanceKm !== null
+                      ? 'bg-subtle border-line text-ink'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  <Route className={`w-3 h-3 ${routeMeta.routingAvailable ? 'text-brand' : 'text-amber-600'}`} />
                   <span>
-                    {routeMeta.distanceKm} km · ~{routeMeta.durationMin}m
+                    {routeMeta.routingAvailable && routeMeta.distanceKm !== null
+                      ? `${routeMeta.distanceKm} km · ~${routeMeta.durationMin ?? '—'}m`
+                      : 'Route unavailable'}
                   </span>
                 </div>
               )}
@@ -263,7 +271,7 @@ export function SearchHeader({
                   type="button"
                   onClick={() => onSelectSuggestion('dest', airports[0])}
                   title="Airport Mode: Set CSMIA T2"
-                  className="px-2.5 py-1 rounded-full bg-subtle hover:bg-brand-soft/60 border border-line text-[10.5px] font-semibold text-ink flex items-center gap-1 transition"
+                  className="px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full bg-subtle hover:bg-brand-soft/60 border border-line text-[10px] sm:text-[10.5px] font-semibold text-ink flex items-center gap-1 transition"
                 >
                   <Plane className="w-3 h-3 text-brand" />
                   <span>Airport</span>
@@ -289,9 +297,9 @@ export function SearchHeader({
           <div className="relative">
             {/* PICKUP */}
             <div className="relative">
-              <div className="flex items-center gap-2 rounded-2xl bg-subtle border border-transparent focus-within:bg-white focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15 px-3 py-2.5 transition">
-                <span className="w-2.5 h-2.5 rounded-full bg-brand ring-4 ring-brand-soft shrink-0" />
-                <Search className="w-4 h-4 text-muted shrink-0" />
+              <div className="fare-input-box flex items-center gap-2 rounded-[14px] sm:rounded-2xl bg-subtle border border-transparent focus-within:bg-white focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15 px-2.5 sm:px-3 py-2 sm:py-2.5 transition">
+                <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-brand ring-4 ring-brand-soft shrink-0" />
+                <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted shrink-0" />
                 <input
                   ref={pickupInputRef}
                   type="text"
@@ -300,7 +308,7 @@ export function SearchHeader({
                   value={pickupText}
                   onFocus={() => onFocusField('pickup')}
                   onChange={(e) => onChangeText('pickup', e.target.value)}
-                  className="w-full bg-transparent text-[13.5px] font-medium text-ink placeholder:text-muted outline-none min-w-0 pr-1"
+                  className="w-full bg-transparent text-[13px] sm:text-[13.5px] font-medium text-ink placeholder:text-muted outline-none min-w-0 pr-0.5"
                 />
                 {pickupText.length > 0 && (
                   <button
@@ -330,7 +338,7 @@ export function SearchHeader({
             </div>
 
             {/* SWAP */}
-            <div className="relative h-2 flex items-center justify-end pr-11 z-10">
+            <div className="relative h-1.5 sm:h-2 flex items-center justify-end pr-10 sm:pr-11 z-10">
               <button
                 type="button"
                 onClick={onSwap}
@@ -343,9 +351,9 @@ export function SearchHeader({
 
             {/* DESTINATION */}
             <div className="relative">
-              <div className="flex items-center gap-2 rounded-2xl bg-subtle border border-transparent focus-within:bg-white focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15 px-3 py-2.5 transition">
-                <span className="w-2.5 h-2.5 rounded-[3px] bg-ink ring-4 ring-gray-200 shrink-0" />
-                <Search className="w-4 h-4 text-muted shrink-0" />
+              <div className="fare-input-box flex items-center gap-2 rounded-[14px] sm:rounded-2xl bg-subtle border border-transparent focus-within:bg-white focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15 px-2.5 sm:px-3 py-2 sm:py-2.5 transition">
+                <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-[3px] bg-ink ring-4 ring-gray-200 shrink-0" />
+                <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted shrink-0" />
                 <input
                   type="text"
                   autoComplete="off"
@@ -353,7 +361,7 @@ export function SearchHeader({
                   value={destText}
                   onFocus={() => onFocusField('dest')}
                   onChange={(e) => onChangeText('dest', e.target.value)}
-                  className="w-full bg-transparent text-[13.5px] font-medium text-ink placeholder:text-muted outline-none min-w-0 pr-1"
+                  className="w-full bg-transparent text-[13px] sm:text-[13.5px] font-medium text-ink placeholder:text-muted outline-none min-w-0 pr-0.5"
                 />
                 {destText.length > 0 && (
                   <button
@@ -412,7 +420,7 @@ export function SearchHeader({
             type="button"
             disabled={!canCompare || comparingLoading}
             onClick={onCompare}
-            className={`w-full mt-3 py-3 rounded-2xl font-bold text-[13.5px] transition flex items-center justify-center gap-2 ${
+            className={`fare-compare-cta w-full mt-2 sm:mt-3 py-2.5 sm:py-3 rounded-[14px] sm:rounded-2xl font-bold text-[13px] sm:text-[13.5px] transition flex items-center justify-center gap-2 ${
               canCompare
                 ? 'bg-brand hover:bg-brand-dark text-white shadow-sm press cursor-pointer'
                 : 'bg-gray-200 text-gray-500 cursor-not-allowed'

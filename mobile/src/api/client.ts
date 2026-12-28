@@ -5,6 +5,7 @@ import type {
   NearbyPickupResponse,
   PlaceSuggestion,
   RideCategory,
+  RouteResult,
   SortMode,
 } from '../types/fare';
 
@@ -51,6 +52,18 @@ export async function reverseGeocode(lat: number, lng: number) {
   return mobileFetch<{ name: string; area: string; lat: number; lng: number }>(
     `/locations/reverse?lat=${lat}&lng=${lng}`,
   );
+}
+
+export async function fetchRoute(pickupLat: number, pickupLng: number, destLat: number, destLng: number) {
+  return mobileFetch<RouteResult>('/locations/route', {
+    method: 'POST',
+    body: JSON.stringify({
+      pickup_lat: pickupLat,
+      pickup_lng: pickupLng,
+      dest_lat: destLat,
+      dest_lng: destLng,
+    }),
+  });
 }
 
 export async function compareRides(

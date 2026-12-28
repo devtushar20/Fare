@@ -78,7 +78,7 @@ export function CompareSheet({
     setHeightMode((prev) => (prev === 'half' ? 'full' : prev === 'full' ? 'peek' : 'half'));
   };
 
-  const sheetHeight = heightMode === 'full' ? '76vh' : heightMode === 'peek' ? '28vh' : '60vh';
+  const sheetHeight = heightMode === 'full' ? '76dvh' : heightMode === 'peek' ? '28dvh' : '60dvh';
 
   const best = comparison?.recommendations.cheapest_comparable;
   const fastest = comparison?.recommendations.fastest_pickup;
@@ -94,8 +94,8 @@ export function CompareSheet({
 
   return (
     <section
-      className="bg-white rounded-[26px] shadow-card border border-line/80 flex flex-col transition-all duration-300 pointer-events-auto overflow-hidden"
-      style={{ height: sheetHeight, maxHeight: 'calc(100vh - 150px)' }}
+      className="bg-white rounded-[24px] sm:rounded-[26px] shadow-card border border-line/80 flex flex-col transition-all duration-300 pointer-events-auto overflow-hidden"
+      style={{ height: sheetHeight, maxHeight: 'calc(100dvh - 108px)' }}
     >
       <button
         type="button"
@@ -114,11 +114,19 @@ export function CompareSheet({
                 ? `${comparison.route.pickup.name} → ${comparison.route.destination.name}`
                 : 'Select pickup & destination'}
             </p>
-            <p className="text-[11px] text-muted mt-0.5">
+            <p className="text-[11px] text-muted mt-0.5 truncate">
               {comparison
-                ? `${comparison.route.distance_km} km · ~${comparison.route.duration_min} min (${
-                    comparison.route.route_source === 'osrm_road' ? 'Road route' : 'Est. route'
-                  })`
+                ? comparison.route.routing_available && comparison.route.distance_km !== null
+                  ? `${comparison.route.distance_km} km · ~${comparison.route.duration_min ?? '—'} min · ${
+                      comparison.route.route_source === 'osrm_road'
+                        ? 'OSRM road'
+                        : comparison.route.route_source === 'mapbox_road'
+                          ? 'Mapbox road'
+                          : comparison.route.route_source === 'google_road'
+                            ? 'Google road'
+                            : 'Road'
+                    }`
+                  : 'Road routing unavailable — live quotes & deep links only'
                 : 'Tap Edit to enter locations'}
             </p>
           </div>
@@ -274,7 +282,10 @@ export function CompareSheet({
                         <div className="min-w-0">
                           <p className="text-[12px] font-bold text-ink truncate">{alt.pickup.name}</p>
                           <p className="text-[10px] text-muted">
-                            {alt.feeder_note} · {alt.recalculated_distance_km} km route
+                            {alt.feeder_note} ·{' '}
+                            {alt.recalculated_distance_km !== null
+                              ? `${alt.recalculated_distance_km} km road route`
+                              : 'Road route unavailable'}
                           </p>
                           <p
                             className={`text-[10.5px] font-bold mt-0.5 ${

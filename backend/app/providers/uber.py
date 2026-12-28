@@ -93,7 +93,7 @@ class UberAdapter(BaseRideProviderAdapter):
             if low is None or high is None:
                 continue
             mid = round((float(low) + float(high)) / 2.0, 2)
-            dur_sec = p.get("duration") or (req.duration_min * 60)
+            dur_sec = p.get("duration") or ((req.duration_min or 15) * 60)
             dur_min = max(3, int(round(float(dur_sec) / 60.0)))
             disp = str(p.get("display_name") or "Uber Ride")
             cat = normalize_category(disp)

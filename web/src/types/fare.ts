@@ -96,14 +96,35 @@ export interface ProviderStatus {
   deep_link: DeepLinkPayload | null;
 }
 
+export interface RouteGeometry {
+  type: 'LineString';
+  coordinates: [number, number][];
+}
+
+export interface RouteAlternative {
+  distance_km: number;
+  duration_min: number;
+  summary?: string;
+  geometry: RouteGeometry;
+  polyline: [number, number][];
+}
+
+export interface RouteResult {
+  routing_available: boolean;
+  route_source: string;
+  status_message?: string | null;
+  distance_km: number | null;
+  duration_min: number | null;
+  summary?: string | null;
+  geometry: RouteGeometry | null;
+  polyline: [number, number][];
+  alternatives: RouteAlternative[];
+}
+
 export interface ComparisonResponse {
-  route: {
+  route: RouteResult & {
     pickup: { name: string; lat: number; lng: number };
     destination: { name: string; lat: number; lng: number };
-    distance_km: number;
-    duration_min: number;
-    polyline: [number, number][];
-    route_source: string;
   };
   summary: {
     total_quotes: number;
@@ -132,8 +153,9 @@ export interface NearbyPickupAlternative {
   walking_minutes: number;
   feeder_cost_estimate_inr: number;
   feeder_note: string;
-  recalculated_distance_km: number;
-  recalculated_duration_min: number;
+  routing_available?: boolean;
+  recalculated_distance_km: number | null;
+  recalculated_duration_min: number | null;
   route_source: string;
   best_comparable_quote: RideQuote | null;
   gross_saving_inr: number;
@@ -145,7 +167,8 @@ export interface NearbyPickupAlternative {
 export interface NearbyPickupResponse {
   original_pickup: { name: string; lat: number; lng: number };
   destination: { name: string; lat: number; lng: number };
-  original_distance_km: number;
+  routing_available?: boolean;
+  original_distance_km: number | null;
   original_best_fare_inr: number | null;
   compared_category: string;
   alternatives: NearbyPickupAlternative[];
@@ -185,8 +208,8 @@ export interface SearchHistoryItem {
   id?: string;
   pickup: PlaceSuggestion;
   destination: PlaceSuggestion;
-  distance_km: number;
-  duration_min?: number;
+  distance_km: number | null;
+  duration_min?: number | null;
   lowest_fare_inr?: number | null;
   cheapest_provider?: string | null;
   searched_at?: string;

@@ -2,9 +2,39 @@
 
 import os
 from functools import lru_cache
+from pathlib import Path
 from typing import List
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _is_writable_dir(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".fare_write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except Exception:
+        return False
+
+
+def resolve_database_url(raw_url: str) -> str:
+    """Normalize Postgres URLs and relocate default SQLite away from read-only serverless dirs."""
+    url = (raw_url or "").strip()
+    if not url:
+        url = "sqlite:///./fare_dev.db"
+
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://") :]
+
+    is_serverless = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+    if url == "sqlite:///./fare_dev.db" and (is_serverless or not _is_writable_dir(Path("."))):
+        return "sqlite:////tmp/fare_dev.db"
+
+    return url
 
 
 class Settings(BaseSettings):
@@ -45,6 +75,7 @@ class Settings(BaseSettings):
     nominatim_base_url: str = "https://nominatim.openstreetmap.org"
     nominatim_user_agent: str = "FARE-Mobility-App/1.0 (contact@faremobility.in)"
     osrm_base_url: str = "https://router.project-osrm.org"
+    osrm_timeout_seconds: float = 5.0
     google_maps_api_key: str = ""
     mapbox_access_token: str = ""
 
@@ -82,6 +113,10 @@ class Settings(BaseSettings):
     posthog_api_key: str = ""
     posthog_host: str = "https://app.posthog.com"
     affiliate_webhook_secret: str = "fare-affiliate-webhook-dev"
+
+    @property
+    def effective_database_url(self) -> str:
+        return resolve_database_url(self.database_url)
 
     @property
     def cors_origins_list(self) -> List[str]:

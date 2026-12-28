@@ -1,11 +1,10 @@
 """Provider adapter verification: authorized mock transports, timeout/error isolation, deep links, and quote expiry."""
 
-from datetime import datetime, timedelta, timezone
+import asyncio
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-import pytest
 
 from app.config import Settings
 from app.providers.base import ProviderQuoteRequest
@@ -14,7 +13,6 @@ from app.providers.ola import OlaAdapter
 from app.providers.ondc_beckn import OndcBecknAdapter
 from app.providers.rapido import RapidoAdapter
 from app.providers.uber import UberAdapter
-from app.services.cache import get_cache
 from app.services.comparison import _run_single_adapter, _serialize_quote
 
 
@@ -55,119 +53,121 @@ def test_deep_links_carry_coordinates_and_correct_destinations():
     assert "19.119700,72.905100" in ondc_dl.app_uri
 
 
-@pytest.mark.asyncio
-async def test_uber_adapter_authorized_live_and_unapproved_gate():
-    # Unapproved by default -> live not configured
-    adapter = UberAdapter()
-    assert adapter.is_live_configured() is False
+def test_uber_adapter_authorized_live_and_unapproved_gate():
+    async def _run():
+        adapter = UberAdapter()
+        assert adapter.is_live_configured() is False
 
-    # When approved with token, parses official /v1.2/estimates/price & /time responses
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "estimates/price" in str(request.url):
-            assert request.headers["Authorization"] == "Token test-uber-token"
+        def handler(request: httpx.Request) -> httpx.Response:
+            if "estimates/price" in str(request.url):
+                assert request.headers["Authorization"] == "Token test-uber-token"
+                return httpx.Response(
+                    200,
+                    json={
+                        "prices": [
+                            {
+                                "product_id": "p-auto",
+                                "display_name": "Uber Auto",
+                                "low_estimate": 135,
+                                "high_estimate": 155,
+                                "duration": 1080,
+                            }
+                        ]
+                    },
+                )
+            if "estimates/time" in str(request.url):
+                return httpx.Response(200, json={"times": [{"product_id": "p-auto", "estimate": 240}]})
+            return httpx.Response(404)
+
+        mock_settings = Settings(uber_server_token="test-uber-token", uber_partner_approved=True, quote_ttl_seconds=90)
+        orig_async_client = httpx.AsyncClient
+
+        class MockClient(orig_async_client):
+            def __init__(self, *args, **kwargs):
+                kwargs["transport"] = httpx.MockTransport(handler)
+                super().__init__(*args, **kwargs)
+
+        with patch("app.providers.uber.get_settings", return_value=mock_settings), patch(
+            "app.providers.uber.httpx.AsyncClient", MockClient
+        ):
+            assert adapter.is_live_configured() is True
+            quotes = await adapter.fetch_live_quotes(SAMPLE_REQ)
+            assert len(quotes) == 1
+            assert quotes[0].is_live is True
+            assert quotes[0].quote_type == "live"
+            assert quotes[0].fare == 145.0
+            assert quotes[0].estimated_pickup_min == 4
+
+    asyncio.run(_run())
+
+
+def test_ola_and_rapido_live_adapters_with_mock_http():
+    async def _run():
+        def ola_handler(request: httpx.Request) -> httpx.Response:
+            assert request.headers["X-APP-TOKEN"] == "ola-app"
+            assert request.headers["X-CORPORATE-TOKEN"] == "ola-corp"
             return httpx.Response(
                 200,
-                json={
-                    "prices": [
-                        {
-                            "product_id": "p-auto",
-                            "display_name": "Uber Auto",
-                            "low_estimate": 135,
-                            "high_estimate": 155,
-                            "duration": 1080,
-                        }
-                    ]
-                },
+                json={"ride_estimate": [{"category": "sedan", "amount_min": 210, "amount_max": 230, "travel_time_in_minutes": 22}]},
             )
-        if "estimates/time" in str(request.url):
-            return httpx.Response(200, json={"times": [{"product_id": "p-auto", "estimate": 240}]})
-        return httpx.Response(404)
 
-    mock_settings = Settings(uber_server_token="test-uber-token", uber_partner_approved=True, quote_ttl_seconds=90)
-    orig_async_client = httpx.AsyncClient
+        ola_settings = Settings(ola_app_token="ola-app", ola_corporate_token="ola-corp")
+        orig_client = httpx.AsyncClient
 
-    class MockClient(orig_async_client):
-        def __init__(self, *args, **kwargs):
-            kwargs["transport"] = httpx.MockTransport(handler)
-            super().__init__(*args, **kwargs)
+        class OlaClient(orig_client):
+            def __init__(self, *args, **kwargs):
+                kwargs["transport"] = httpx.MockTransport(ola_handler)
+                super().__init__(*args, **kwargs)
 
-    with patch("app.providers.uber.get_settings", return_value=mock_settings), patch(
-        "app.providers.uber.httpx.AsyncClient", MockClient
-    ):
-        assert adapter.is_live_configured() is True
-        quotes = await adapter.fetch_live_quotes(SAMPLE_REQ)
-        assert len(quotes) == 1
-        assert quotes[0].is_live is True
-        assert quotes[0].quote_type == "live"
-        assert quotes[0].fare == 145.0
-        assert quotes[0].estimated_pickup_min == 4
+        with patch("app.providers.ola.get_settings", return_value=ola_settings), patch(
+            "app.providers.ola.httpx.AsyncClient", OlaClient
+        ):
+            ola_quotes = await OlaAdapter().fetch_live_quotes(SAMPLE_REQ)
+            assert len(ola_quotes) == 1
+            assert ola_quotes[0].ride_category == "sedan"
+            assert ola_quotes[0].is_live is True
+            assert ola_quotes[0].fare == 220.0
 
+        def rapido_handler(request: httpx.Request) -> httpx.Response:
+            assert request.headers["Authorization"] == "Bearer rap-key"
+            return httpx.Response(
+                200,
+                json={"quotes": [{"service_type": "bike", "display_name": "Rapido Bike", "estimated_fare": 58, "eta_minutes": 2, "duration_minutes": 14}]},
+            )
 
-@pytest.mark.asyncio
-async def test_ola_rapido_and_ondc_live_adapters_with_mock_http():
-    # Ola live API parsing
-    def ola_handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["X-APP-TOKEN"] == "ola-app"
-        assert request.headers["X-CORPORATE-TOKEN"] == "ola-corp"
-        return httpx.Response(
-            200,
-            json={"ride_estimate": [{"category": "sedan", "amount_min": 210, "amount_max": 230, "travel_time_in_minutes": 22}]},
-        )
+        rap_settings = Settings(rapido_partner_base_url="https://partner.rapido.example", rapido_partner_api_key="rap-key")
 
-    ola_settings = Settings(ola_app_token="ola-app", ola_corporate_token="ola-corp")
-    orig_client = httpx.AsyncClient
+        class RapClient(orig_client):
+            def __init__(self, *args, **kwargs):
+                kwargs["transport"] = httpx.MockTransport(rapido_handler)
+                super().__init__(*args, **kwargs)
 
-    class OlaClient(orig_client):
-        def __init__(self, *args, **kwargs):
-            kwargs["transport"] = httpx.MockTransport(ola_handler)
-            super().__init__(*args, **kwargs)
+        with patch("app.providers.rapido.get_settings", return_value=rap_settings), patch(
+            "app.providers.rapido.httpx.AsyncClient", RapClient
+        ):
+            rap_quotes = await RapidoAdapter().fetch_live_quotes(SAMPLE_REQ)
+            assert len(rap_quotes) == 1
+            assert rap_quotes[0].fare == 58.0
+            assert rap_quotes[0].is_live is True
 
-    with patch("app.providers.ola.get_settings", return_value=ola_settings), patch(
-        "app.providers.ola.httpx.AsyncClient", OlaClient
-    ):
-        ola_quotes = await OlaAdapter().fetch_live_quotes(SAMPLE_REQ)
-        assert len(ola_quotes) == 1
-        assert ola_quotes[0].ride_category == "sedan"
-        assert ola_quotes[0].is_live is True
-        assert ola_quotes[0].fare == 220.0
-
-    # Rapido B2B parsing
-    def rapido_handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["Authorization"] == "Bearer rap-key"
-        return httpx.Response(
-            200,
-            json={"quotes": [{"service_type": "bike", "display_name": "Rapido Bike", "estimated_fare": 58, "eta_minutes": 2, "duration_minutes": 14}]},
-        )
-
-    rap_settings = Settings(rapido_partner_base_url="https://partner.rapido.example", rapido_partner_api_key="rap-key")
-
-    class RapClient(orig_client):
-        def __init__(self, *args, **kwargs):
-            kwargs["transport"] = httpx.MockTransport(rapido_handler)
-            super().__init__(*args, **kwargs)
-
-    with patch("app.providers.rapido.get_settings", return_value=rap_settings), patch(
-        "app.providers.rapido.httpx.AsyncClient", RapClient
-    ):
-        rap_quotes = await RapidoAdapter().fetch_live_quotes(SAMPLE_REQ)
-        assert len(rap_quotes) == 1
-        assert rap_quotes[0].fare == 58.0
-        assert rap_quotes[0].is_live is True
+    asyncio.run(_run())
 
 
-@pytest.mark.asyncio
-async def test_adapter_timeout_and_http_error_isolation():
-    class FailingLiveAdapter(UberAdapter):
-        def is_live_configured(self) -> bool:
-            return True
+def test_adapter_timeout_and_http_error_isolation():
+    async def _run():
+        class FailingLiveAdapter(UberAdapter):
+            def is_live_configured(self) -> bool:
+                return True
 
-        async def fetch_live_quotes(self, req: ProviderQuoteRequest):
-            raise httpx.HTTPStatusError("503", request=httpx.Request("GET", "https://api.uber.com"), response=httpx.Response(503))
+            async def fetch_live_quotes(self, req: ProviderQuoteRequest):
+                raise httpx.HTTPStatusError("503", request=httpx.Request("GET", "https://api.uber.com"), response=httpx.Response(503))
 
-    res = await _run_single_adapter(None, FailingLiveAdapter(), SAMPLE_REQ)  # type: ignore[arg-type]
-    assert res.integration_status == "error"
-    assert res.quotes == []
-    assert res.deep_link is not None
+        res = await _run_single_adapter({}, FailingLiveAdapter(), SAMPLE_REQ)
+        assert res.integration_status == "error"
+        assert res.quotes == []
+        assert res.deep_link is not None
+
+    asyncio.run(_run())
 
 
 def test_quote_expiry_freshness_flag():

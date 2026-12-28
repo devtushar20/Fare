@@ -44,7 +44,7 @@ export function SavedSheet({
   };
 
   return (
-    <section className="bg-white rounded-[26px] shadow-card border border-line/80 flex flex-col max-h-[60vh] overflow-hidden pointer-events-auto">
+    <section className="bg-white rounded-[24px] sm:rounded-[26px] shadow-card border border-line/80 flex flex-col max-h-[min(60dvh,calc(100dvh-110px))] overflow-hidden pointer-events-auto">
       <div className="px-4 pt-4 pb-3 border-b border-line flex items-center justify-between gap-2 shrink-0">
         <div>
           <h2 className="font-bold text-[15px] text-ink tracking-tight">Saved & Alerts</h2>

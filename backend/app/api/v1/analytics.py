@@ -20,15 +20,18 @@ async def ingest_event(
     user: User | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    ev = AnalyticsEvent(
-        user_id=user.id if user else None,
-        session_id=payload.session_id,
-        event_name=payload.event_name,
-        platform=payload.platform,
-        properties_json=payload.properties,
-    )
-    db.add(ev)
-    db.commit()
+    try:
+        ev = AnalyticsEvent(
+            user_id=user.id if user else None,
+            session_id=payload.session_id,
+            event_name=payload.event_name,
+            platform=payload.platform,
+            properties_json=payload.properties,
+        )
+        db.add(ev)
+        db.commit()
+    except Exception:
+        db.rollback()
 
     settings = get_settings()
     if settings.posthog_api_key:

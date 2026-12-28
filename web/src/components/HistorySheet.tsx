@@ -9,7 +9,7 @@ interface HistorySheetProps {
 
 export function HistorySheet({ history, onReload, onClear }: HistorySheetProps) {
   return (
-    <section className="bg-white rounded-[26px] shadow-card border border-line/80 flex flex-col max-h-[58vh] overflow-hidden pointer-events-auto">
+    <section className="bg-white rounded-[24px] sm:rounded-[26px] shadow-card border border-line/80 flex flex-col max-h-[min(58dvh,calc(100dvh-110px))] overflow-hidden pointer-events-auto">
       <div className="px-4 pt-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
         <div>
           <h2 className="font-bold text-[15px] text-ink tracking-tight">Recent Searches</h2>
@@ -42,7 +42,7 @@ export function HistorySheet({ history, onReload, onClear }: HistorySheetProps) 
                   {item.pickup.name} → {item.destination.name}
                 </p>
                 <p className="text-[11px] text-muted">
-                  {item.distance_km} km
+                  {typeof item.distance_km === 'number' ? `${item.distance_km} km` : 'Route'}
                   {typeof item.lowest_fare_inr === 'number'
                     ? ` · From ₹${Math.round(item.lowest_fare_inr)} (${item.cheapest_provider || 'Best'})`
                     : ' · Tap to compare'}

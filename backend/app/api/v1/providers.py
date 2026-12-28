@@ -1,6 +1,6 @@
 """Provider metadata, integration readiness, and ONDC Beckn webhook endpoints."""
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, status
 
 from app.providers.registry import get_provider_adapters
 from app.services.cache import get_cache
@@ -31,7 +31,12 @@ async def providers_status() -> dict:
 @router.post("/ondc/on_search")
 async def ondc_on_search_webhook(request: Request) -> dict:
     """Beckn protocol asynchronous /on_search callback endpoint for ONDC BPPs."""
-    body = await request.json()
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload.") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Expected JSON object.")
     ctx = body.get("context") or {}
     tx_id = ctx.get("transaction_id")
     message = body.get("message") or {}

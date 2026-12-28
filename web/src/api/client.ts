@@ -5,6 +5,7 @@ import type {
   NearbyPickupResponse,
   PlaceSuggestion,
   RideCategory,
+  RouteResult,
   SavedPlaceItem,
   SearchHistoryItem,
   SortMode,
@@ -86,19 +87,21 @@ export async function fetchAirports() {
   return apiFetch<{ city: string; airports: PlaceSuggestion[] }>('/locations/airports');
 }
 
-export async function fetchRoute(pickupLat: number, pickupLng: number, destLat: number, destLng: number) {
-  return apiFetch<{ distance_km: number; duration_min: number; polyline: [number, number][]; route_source: string }>(
-    '/locations/route',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        pickup_lat: pickupLat,
-        pickup_lng: pickupLng,
-        dest_lat: destLat,
-        dest_lng: destLng,
-      }),
-    },
-  );
+export async function fetchRoute(
+  pickupLat: number,
+  pickupLng: number,
+  destLat: number,
+  destLng: number,
+): Promise<RouteResult> {
+  return apiFetch<RouteResult>('/locations/route', {
+    method: 'POST',
+    body: JSON.stringify({
+      pickup_lat: pickupLat,
+      pickup_lng: pickupLng,
+      dest_lat: destLat,
+      dest_lng: destLng,
+    }),
+  });
 }
 
 export async function compareRides(params: {
