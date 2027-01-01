@@ -116,9 +116,12 @@ CREATE TABLE IF NOT EXISTS comparison_snapshots (
     distance_km DOUBLE PRECISION,
     duration_min INTEGER,
     route_source VARCHAR(32) NOT NULL,
+    lowest_fare_inr DOUBLE PRECISION,
     payload_json JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE comparison_snapshots ADD COLUMN IF NOT EXISTS lowest_fare_inr DOUBLE PRECISION;
 
 CREATE INDEX IF NOT EXISTS idx_snapshots_route_time ON comparison_snapshots(pickup_name, dest_name, created_at DESC);
 

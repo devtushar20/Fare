@@ -1000,9 +1000,17 @@ export function App() {
           notify('Privacy preferences updated');
         }}
         onUpgradePremium={async () => {
-          const updated = await upgradeToPremium();
-          setUser(updated);
-          notify('FARE Premium activated');
+          try {
+            const updated = await upgradeToPremium();
+            setUser(updated);
+            notify('FARE Premium activated');
+          } catch (err) {
+            notify(
+              err instanceof Error
+                ? err.message
+                : 'Premium activation is currently unavailable.',
+            );
+          }
         }}
         onExportData={async () => {
           const data = await exportMyData();

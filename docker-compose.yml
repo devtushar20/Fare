@@ -37,7 +37,10 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://fare:fare_dev_password@postgres:5432/fare
       REDIS_URL: redis://redis:6379/0
-      APP_ENV: production
+      APP_ENV: development
+      TRUST_PROXY: "false"
+      ENABLE_DEMO_PREMIUM: "false"
+      ENABLE_OUTAGE_SIMULATION: "false"
     ports:
       - "8000:8000"
     depends_on:

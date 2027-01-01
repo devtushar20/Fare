@@ -1,7 +1,11 @@
 """Provider metadata, integration readiness, and ONDC Beckn webhook endpoints."""
 
+import json
+
 from fastapi import APIRouter, HTTPException, Request, status
 
+from app.config import get_settings
+from app.providers.ondc_beckn import verify_beckn_signature
 from app.providers.registry import get_provider_adapters
 from app.services.cache import get_cache
 
@@ -31,13 +35,31 @@ async def providers_status() -> dict:
 @router.post("/ondc/on_search")
 async def ondc_on_search_webhook(request: Request) -> dict:
     """Beckn protocol asynchronous /on_search callback endpoint for ONDC BPPs."""
+    if not get_settings().ondc_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ONDC integration is disabled.",
+        )
+
+    raw_body = await request.body()
     try:
-        body = await request.json()
+        body = json.loads(raw_body)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload.") from exc
     if not isinstance(body, dict):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Expected JSON object.")
+
     ctx = body.get("context") or {}
+    if not isinstance(ctx, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid context object.")
+
+    await verify_beckn_signature(
+        authorization_header=request.headers.get("authorization", ""),
+        raw_body=raw_body,
+        bpp_id=ctx.get("bpp_id"),
+        domain=ctx.get("domain"),
+    )
+
     tx_id = ctx.get("transaction_id")
     message = body.get("message") or {}
     catalog = message.get("catalog") or {}

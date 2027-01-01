@@ -1,11 +1,13 @@
 """Privacy-conscious product analytics ingestion and startup KPI reporting."""
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.v1.monetization import require_admin_key
 from app.config import get_settings
+from app.core.rate_limit import limiter
 from app.db.session import get_db
 from app.models.entities import AnalyticsEvent, ComparisonSnapshot, ReferralClick, User
 from app.schemas.account import AnalyticsEventCreate
@@ -15,7 +17,9 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
 
 @router.post("/events", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("60/minute")
 async def ingest_event(
+    request: Request,
     payload: AnalyticsEventCreate,
     user: User | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
@@ -53,7 +57,10 @@ async def ingest_event(
 
 
 @router.get("/kpis")
-def get_kpi_summary(db: Session = Depends(get_db)) -> dict:
+def get_kpi_summary(
+    _: None = Depends(require_admin_key),
+    db: Session = Depends(get_db),
+) -> dict:
     comparisons = db.execute(select(func.count(ComparisonSnapshot.id))).scalar() or 0
     redirects = db.execute(select(func.count(ReferralClick.id))).scalar() or 0
     commission = db.execute(select(func.sum(ReferralClick.commission_inr))).scalar() or 0.0

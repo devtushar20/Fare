@@ -1,6 +1,16 @@
 """Tests for modular provider adapters, comparison ranking, partial outages, ONDC, and deep links."""
 
+import base64
+import hashlib
+import json
+import time
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
+import httpx
+
+from app.config import get_settings
 
 
 POWAI_TO_T2 = {
@@ -65,20 +75,29 @@ def test_strict_live_only_mode_returns_no_estimates(client: TestClient):
     assert len(data["provider_statuses"]) >= 4
 
 
-def test_partial_provider_outage_isolation(client: TestClient):
-    payload = {**POWAI_TO_T2, "simulate_outage_providers": ["uber"], "save_snapshot": False}
-    resp = client.post("/api/v1/compare", json=payload)
-    assert resp.status_code == 200
-    data = resp.json()
+def test_partial_provider_outage_isolation(client: TestClient, monkeypatch):
+    monkeypatch.setenv("ENABLE_OUTAGE_SIMULATION", "true")
+    get_settings.cache_clear()
+    try:
+        payload = {**POWAI_TO_T2, "simulate_outage_providers": ["uber"], "save_snapshot": False}
+        resp = client.post("/api/v1/compare", json=payload)
+        assert resp.status_code == 200
+        data = resp.json()
 
-    provider_ids = {q["provider_id"] for q in data["quotes"]}
-    assert "uber" not in provider_ids
-    assert {"rapido", "ola"}.issubset(provider_ids)
-    uber_status = next(p for p in data["provider_statuses"] if p["provider_id"] == "uber")
-    assert uber_status["integration_status"] == "unavailable"
+        provider_ids = {q["provider_id"] for q in data["quotes"]}
+        assert "uber" not in provider_ids
+        assert {"rapido", "ola"}.issubset(provider_ids)
+        uber_status = next(p for p in data["provider_statuses"] if p["provider_id"] == "uber")
+        assert uber_status["integration_status"] == "unavailable"
+    finally:
+        monkeypatch.delenv("ENABLE_OUTAGE_SIMULATION", raising=False)
+        get_settings.cache_clear()
 
 
-def test_ondc_on_search_webhook_stores_catalog(client: TestClient):
+def test_ondc_on_search_webhook_stores_catalog(client: TestClient, monkeypatch):
+    private_key = Ed25519PrivateKey.generate()
+    pub_b64 = base64.b64encode(private_key.public_key().public_bytes_raw()).decode("ascii")
+
     webhook_payload = {
         "context": {"transaction_id": "tx-test-123", "bpp_id": "nammayatri.ondc.in"},
         "message": {
@@ -97,9 +116,52 @@ def test_ondc_on_search_webhook_stores_catalog(client: TestClient):
             }
         },
     }
-    resp = client.post("/api/v1/providers/ondc/on_search", json=webhook_payload)
-    assert resp.status_code == 200
-    assert resp.json()["message"]["ack"]["status"] == "ACK"
+    raw_body = json.dumps(webhook_payload).encode("utf-8")
+    created = int(time.time())
+    expires = created + 300
+    digest_b64 = base64.b64encode(hashlib.blake2b(raw_body, digest_size=64).digest()).decode("ascii")
+    signing_str = f"(created): {created}\n(expires): {expires}\ndigest: BLAKE-512={digest_b64}".encode("utf-8")
+    sig_b64 = base64.b64encode(private_key.sign(signing_str)).decode("ascii")
+    auth_header = (
+        f'Signature keyId="nammayatri.ondc.in|key-1|ed25519",'
+        f'algorithm="ed25519",created="{created}",expires="{expires}",'
+        f'headers="(created) (expires) digest",signature="{sig_b64}"'
+    )
+
+    def registry_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "subscriber_id": "nammayatri.ondc.in",
+                    "ukId": "key-1",
+                    "status": "SUBSCRIBED",
+                    "signing_public_key": pub_b64,
+                }
+            ],
+        )
+
+    orig_client = httpx.AsyncClient
+
+    class MockRegistryClient(orig_client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(registry_handler)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setenv("ONDC_ENABLED", "true")
+    get_settings.cache_clear()
+    try:
+        with patch("app.providers.ondc_beckn.httpx.AsyncClient", MockRegistryClient):
+            resp = client.post(
+                "/api/v1/providers/ondc/on_search",
+                content=raw_body,
+                headers={"Content-Type": "application/json", "Authorization": auth_header},
+            )
+        assert resp.status_code == 200
+        assert resp.json()["message"]["ack"]["status"] == "ACK"
+    finally:
+        monkeypatch.delenv("ONDC_ENABLED", raising=False)
+        get_settings.cache_clear()
 
 
 def test_providers_status_endpoint(client: TestClient):

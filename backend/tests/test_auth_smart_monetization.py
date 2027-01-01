@@ -2,8 +2,10 @@
 
 from fastapi.testclient import TestClient
 
+from app.config import get_settings
 
-def test_full_user_lifecycle_dpdp_smart_and_monetization(client: TestClient):
+
+def test_full_user_lifecycle_dpdp_smart_and_monetization(client: TestClient, monkeypatch):
     # 1. Register user
     reg = client.post(
         "/api/v1/auth/register",
@@ -147,10 +149,16 @@ def test_full_user_lifecycle_dpdp_smart_and_monetization(client: TestClient):
     assert good_conv.status_code == 200
     assert good_conv.json()["converted"] is True
 
-    # 8. Premium upgrade hides sponsored ad
-    prem = client.post("/api/v1/monetization/premium/activate", headers=headers)
-    assert prem.status_code == 200
-    assert prem.json()["tier"] == "premium"
+    # 8. Premium upgrade hides sponsored ad (requires ENABLE_DEMO_PREMIUM=true)
+    monkeypatch.setenv("ENABLE_DEMO_PREMIUM", "true")
+    get_settings.cache_clear()
+    try:
+        prem = client.post("/api/v1/monetization/premium/activate", headers=headers)
+        assert prem.status_code == 200
+        assert prem.json()["tier"] == "premium"
+    finally:
+        monkeypatch.delenv("ENABLE_DEMO_PREMIUM", raising=False)
+        get_settings.cache_clear()
 
     prem_ad = client.get("/api/v1/monetization/ads/slot?city=mumbai", headers=headers)
     assert prem_ad.status_code == 200

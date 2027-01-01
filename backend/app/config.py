@@ -5,6 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -61,6 +62,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
     refresh_token_expire_days: int = 30
+    admin_api_key: str = ""
+    trust_proxy: bool = False
+    enable_demo_premium: bool = False
+    enable_outage_simulation: bool = False
 
     # Social Auth
     google_client_id: str = ""
@@ -103,6 +108,7 @@ class Settings(BaseSettings):
     # ONDC / Beckn Mobility BAP
     ondc_enabled: bool = False
     ondc_gateway_url: str = "https://staging.gateway.proteantech.in"
+    ondc_registry_url: str = "https://staging.registry.ondc.org/lookup"
     ondc_subscriber_id: str = ""
     ondc_unique_key_id: str = ""
     ondc_signing_private_key: str = ""
@@ -113,6 +119,42 @@ class Settings(BaseSettings):
     posthog_api_key: str = ""
     posthog_host: str = "https://app.posthog.com"
     affiliate_webhook_secret: str = "fare-affiliate-webhook-dev"
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        """Refuse to start in production or on Vercel with SQLite or missing/placeholder secrets."""
+        is_prod = self.app_env.strip().lower() == "production" or bool(os.getenv("VERCEL"))
+        if not is_prod:
+            return self
+
+        if self.effective_database_url.startswith("sqlite"):
+            raise ValueError(
+                "Refusing to start in production/Vercel with SQLite database; configure PostgreSQL DATABASE_URL."
+            )
+
+        placeholders = {
+            "",
+            "fare-dev-secret-change-in-production-min-32-chars",
+            "change-me-in-production-use-64-char-random-secret",
+            "fare-affiliate-webhook-dev",
+            "change-me-webhook-secret",
+            "change-me-admin-api-key",
+        }
+        required = {
+            "JWT_SECRET_KEY": self.jwt_secret_key,
+            "AFFILIATE_WEBHOOK_SECRET": self.affiliate_webhook_secret,
+            "ADMIN_API_KEY": self.admin_api_key,
+        }
+        invalid = [
+            name
+            for name, val in required.items()
+            if not val or not val.strip() or val.strip() in placeholders or val.strip().startswith("change-me")
+        ]
+        if invalid:
+            raise ValueError(
+                f"Refusing to start in production/Vercel with missing or placeholder secrets: {', '.join(invalid)}"
+            )
+        return self
 
     @property
     def effective_database_url(self) -> str:

@@ -8,10 +8,11 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 import httpx
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.config import Settings, resolve_database_url
+from app.config import Settings, get_settings, resolve_database_url
 import app.db.session as sess_mod
 from app.main import app
 from app.services.routing import compute_route
@@ -51,13 +52,19 @@ def test_serverless_no_lifespan_auto_initializes_db(client: TestClient):
         sess_mod._initialized_url = orig_init_url
 
 
-def test_malformed_ondc_json_returns_400_not_500(client: TestClient):
-    resp = client.post(
-        "/api/v1/providers/ondc/on_search",
-        content="not-valid-json",
-        headers={"Content-Type": "application/json"},
-    )
-    assert resp.status_code == 400
+def test_malformed_ondc_json_returns_400_not_500(client: TestClient, monkeypatch):
+    monkeypatch.setenv("ONDC_ENABLED", "true")
+    get_settings.cache_clear()
+    try:
+        resp = client.post(
+            "/api/v1/providers/ondc/on_search",
+            content="not-valid-json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status_code == 400
+    finally:
+        monkeypatch.delenv("ONDC_ENABLED", raising=False)
+        get_settings.cache_clear()
 
 
 def test_osrm_geojson_road_routing_and_alternatives():
@@ -166,6 +173,7 @@ def test_routing_unavailable_never_fabricates_geometry_or_haversine_distance(cli
     asyncio.run(_run())
 
 
+@pytest.mark.integration
 def test_real_mumbai_routes_via_osrm(client: TestClient):
     """Test multiple actual Mumbai corridors end-to-end against real OSRM road routing."""
     corridors = [

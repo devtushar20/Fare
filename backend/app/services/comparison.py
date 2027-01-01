@@ -302,7 +302,11 @@ async def run_comparison(
     )
 
     adapters = get_provider_adapters()
-    outage_set = {p.lower().strip() for p in (simulate_outage_providers or []) if p}
+    outage_set = (
+        {p.lower().strip() for p in (simulate_outage_providers or []) if p}
+        if get_settings().enable_outage_simulation
+        else set()
+    )
     adapter_results = await asyncio.gather(
         *[_run_single_adapter(tariffs_by_provider, adapter, req, outage_set) for adapter in adapters]
     )

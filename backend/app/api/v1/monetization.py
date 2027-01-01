@@ -1,6 +1,7 @@
 """Monetization endpoints: Referral Attribution, Sponsored Ads, and FARE Premium."""
 
 from datetime import datetime, timedelta, timezone
+import hmac
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
@@ -14,6 +15,16 @@ from app.schemas.account import ReferralConvertRequest, ReferralTrackRequest
 from app.services.auth import get_current_user, get_optional_user, serialize_user
 
 router = APIRouter(prefix="/monetization", tags=["Monetization"])
+
+
+def require_admin_key(x_admin_key: str = Header(default="")) -> None:
+    """Require X-Admin-Key header matching configured ADMIN_API_KEY."""
+    configured = get_settings().admin_api_key
+    if not configured or not x_admin_key or not hmac.compare_digest(x_admin_key, configured):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin API key is missing or invalid.",
+        )
 
 
 @router.post("/referrals/track", status_code=status.HTTP_201_CREATED)
@@ -72,7 +83,10 @@ def convert_referral_webhook(
 
 
 @router.get("/referrals/summary")
-def referral_summary(db: Session = Depends(get_db)) -> dict:
+def referral_summary(
+    _: None = Depends(require_admin_key),
+    db: Session = Depends(get_db),
+) -> dict:
     total_clicks = db.execute(select(func.count(ReferralClick.id))).scalar() or 0
     conversions = db.execute(
         select(func.count(ReferralClick.id)).where(ReferralClick.converted.is_(True))
@@ -124,6 +138,11 @@ def activate_premium(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    if not get_settings().enable_demo_premium:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo premium activation is disabled. Paid plans are coming soon.",
+        )
     user.tier = "premium"
     user.premium_expires_at = datetime.now(timezone.utc) + timedelta(days=30)
     db.commit()
